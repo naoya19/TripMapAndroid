@@ -96,6 +96,7 @@ object TripArchive {
 
     fun read(context: Context, uri: Uri): ImportedTrip {
         var meta: Properties? = null
+        var kml: String? = null
         val points = mutableListOf<TrackPoint>()
         val junctions = mutableListOf<JunctionPoint>()
         val segments = mutableListOf<RoadSegment>()
@@ -114,6 +115,7 @@ object TripArchive {
                     }.toByteArray()
                     val text = String(bytes, StandardCharsets.UTF_8)
                     when (entry.name) {
+                        "doc.kml" -> kml = text // นำเข้าจาก KMZ ที่ export จากแอปนี้
                         "trip.properties" -> Properties().also { it.load(text.reader()); meta = it }
                         "points.csv" -> text.lineSequence().drop(1).forEach { line ->
                             val v = line.split(',')
@@ -164,6 +166,7 @@ object TripArchive {
             }
         } ?: error("ไม่สามารถเปิดไฟล์ได้")
 
+        if (meta == null) kml?.let { return KmzImport.parse(it) }
         val p = meta ?: error("ไฟล์นี้ไม่ใช่ไฟล์ Trip Map หรือไฟล์เสียหาย")
         if (p.getProperty("format") != "TripMap") error("ไฟล์นี้ไม่ใช่ไฟล์ Trip Map")
         val trip = TripEntity(
