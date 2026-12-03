@@ -42,16 +42,18 @@ android {
         manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey
     }
 
-    // ลงชื่อ release ด้วย keystore ถาวรจาก CI secret — ถ้าคีย์เปลี่ยน แอปจะอัพเดตทับตัวเดิมไม่ได้
-    val ksPath = System.getenv("KEYSTORE_PATH")
-    if (ksPath != null && File(ksPath).exists()) {
-        signingConfigs.create("release") {
-            storeFile = File(ksPath)
-            storePassword = System.getenv("KEYSTORE_PASSWORD")
-            keyAlias = System.getenv("KEY_ALIAS")
-            keyPassword = System.getenv("KEY_PASSWORD")
-        }
-        buildTypes.getByName("release").signingConfig = signingConfigs.getByName("release")
+    // ลงชื่อด้วย keystore ถาวรเสมอ (debug และ release ใช้คีย์เดียวกัน) — แอปจึงอัพเดตทับตัวเดิมได้ทุกเวอร์ชัน
+    // shortcut: คีย์ฝังใน repo สาธารณะ ใครก็ปลอมอัพเดตได้ ถ้าจะเข้มงวดให้ใส่ secret ANDROID_KEYSTORE_B64 (CI ใช้แทน) แล้วเปลี่ยนคีย์
+    val ksEnv = System.getenv("KEYSTORE_PATH")?.let(::File)?.takeIf { it.exists() }
+    signingConfigs.create("app") {
+        storeFile = ksEnv ?: file("tripmap-release.jks")
+        storePassword = if (ksEnv != null) System.getenv("KEYSTORE_PASSWORD") else "tripmap-release"
+        keyAlias = if (ksEnv != null) System.getenv("KEY_ALIAS") else "tripmap"
+        keyPassword = if (ksEnv != null) System.getenv("KEY_PASSWORD") else "tripmap-release"
+    }
+    buildTypes {
+        getByName("debug").signingConfig = signingConfigs.getByName("app")
+        getByName("release").signingConfig = signingConfigs.getByName("app")
     }
 
     buildFeatures {

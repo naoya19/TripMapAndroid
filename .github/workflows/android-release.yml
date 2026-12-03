@@ -34,9 +34,8 @@ jobs:
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           VC=$((${{ github.run_number }} + 100))
-          if [ -f "$KEYSTORE_PATH" ]; then TASK=assembleRelease; else TASK=assembleDebug; fi
           chmod +x gradlew
-          ./gradlew testDebugUnitTest $TASK -PappVersionCode=$VC --no-daemon
+          ./gradlew testDebugUnitTest assembleRelease -PappVersionCode=$VC --no-daemon
 
       - name: Publish release
         env:

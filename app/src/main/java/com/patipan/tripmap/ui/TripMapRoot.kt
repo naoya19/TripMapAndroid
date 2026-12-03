@@ -1013,9 +1013,31 @@ private fun ChainageSettingsDialog(initialConfig: StartChainageConfig, initialVo
                 FilterChip(voice == VoiceMode.OFF, { voice = VoiceMode.OFF }, label = { Text("ปิดเสียง") })
             }
             HorizontalDivider()
+            MapsKeyField()
+            HorizontalDivider()
             AboutUpdate()
         }
     }, confirmButton = { TextButton({ onSave(StartChainageConfig(startMeters, direction), voice) }) { Text("บันทึก") } }, dismissButton = { TextButton(onDismiss) { Text("ยกเลิก") } })
+}
+
+@Composable
+private fun MapsKeyField() {
+    val context = LocalContext.current
+    var key by remember { mutableStateOf(com.patipan.tripmap.MapsKey.get(context)) }
+    OutlinedTextField(
+        key, { key = it.trim().take(60) }, Modifier.fillMaxWidth(),
+        label = { Text("Google Maps API Key") },
+        supportingText = { Text("ขึ้นต้น AIza… แล้วกดบันทึกคีย์ จากนั้นปิดแอปแล้วเปิดใหม่") },
+        singleLine = true
+    )
+    OutlinedButton({
+        if (!com.patipan.tripmap.MapsKey.looksValid(key)) {
+            Toast.makeText(context, "รูปแบบคีย์ไม่ถูกต้อง (ต้องขึ้นต้น AIza ยาว 39 ตัว)", Toast.LENGTH_LONG).show()
+        } else {
+            com.patipan.tripmap.MapsKey.save(context, key)
+            Toast.makeText(context, "บันทึกคีย์แล้ว — ปิดแอปแล้วเปิดใหม่เพื่อให้แผนที่ใช้คีย์นี้", Toast.LENGTH_LONG).show()
+        }
+    }, Modifier.fillMaxWidth()) { Text("บันทึกคีย์แผนที่") }
 }
 
 @Composable
