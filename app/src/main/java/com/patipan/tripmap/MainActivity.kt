@@ -106,7 +106,7 @@ class MainActivity : ComponentActivity() {
             .getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, token.token)
             .addOnSuccessListener { location ->
                 if (location != null && !TrackingBus.state.value.isTracking) {
-                    TrackingBus.update(TrackingBus.state.value.copy(
+                    TrackingBus.modify { if (it.isTracking) it else it.copy(
                         accuracyMeters = location.accuracy,
                         points = listOf(TrackPoint(
                             latitude = location.latitude,
@@ -115,7 +115,7 @@ class MainActivity : ComponentActivity() {
                             timestamp = location.time,
                             chainageMeters = 0.0
                         ))
-                    ))
+                    ) }
                 }
             }
     }

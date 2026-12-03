@@ -2,7 +2,11 @@ package com.patipan.tripmap.voice
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import java.util.Locale
 import com.patipan.tripmap.tracking.VoiceMode
 import kotlin.math.pow
@@ -11,46 +15,69 @@ class ThaiDistanceSpeaker(
     context: Context,
     private val onStatus: (String) -> Unit = {}
 ) : TextToSpeech.OnInitListener {
-    private val tts = TextToSpeech(context.applicationContext, this)
-    private var ready = false
-    private var pendingText: String? = null
+    private val appContext = context.applicationContext
+    private val audio = appContext.getSystemService(AudioManager::class.java)
+    private val attrs = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        .build()
+    private val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+        .setAudioAttributes(attrs).build()
+    private var tts = TextToSpeech(appContext, this)
+    @Volatile private var ready = false
+    @Volatile private var pendingText: String? = null
     private var mode = VoiceMode.THAI
+    private var retries = 0
 
     override fun onInit(status: Int) {
         if (status != TextToSpeech.SUCCESS) {
+            ready = false
             onStatus("เปิดระบบเสียงไม่ได้")
             return
         }
-        tts.setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                .build()
-        )
-        val locale = localeFor(mode)
-        val result = tts.setLanguage(locale)
-        ready = result != TextToSpeech.LANG_MISSING_DATA && result != TextToSpeech.LANG_NOT_SUPPORTED
-        if (!ready) {
-            onStatus("ไม่พบเสียง${if (mode == VoiceMode.THAI) "ภาษาไทย" else "ภาษาอังกฤษ"} กรุณาติดตั้ง Speech Services by Google")
-            return
-        }
-        tts.voices?.firstOrNull { it.locale.language == locale.language }?.let { tts.voice = it }
+        tts.setAudioAttributes(attrs)
+        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {}
+            override fun onDone(utteranceId: String?) { audio.abandonAudioFocusRequest(focusRequest) }
+            @Deprecated("API < 21") override fun onError(utteranceId: String?) { audio.abandonAudioFocusRequest(focusRequest); recover() }
+            override fun onError(utteranceId: String?, errorCode: Int) { audio.abandonAudioFocusRequest(focusRequest); recover() }
+        })
         tts.setSpeechRate(0.90f)
-        onStatus("เสียง${if (mode == VoiceMode.THAI) "ภาษาไทย" else "ภาษาอังกฤษ"}พร้อม")
-        pendingText?.let { speakNow(it) }
-        pendingText = null
+        applyMode()
+        pendingText?.let { pendingText = null; speakNow(it) }
     }
 
-    fun setMode(newMode: VoiceMode) {
-        mode = newMode
+    /** ตั้งภาษา + เลือกเสียงที่ติดตั้งในเครื่องและไม่ต้องใช้เน็ต (เสียงออนไลน์จะเงียบเมื่อสัญญาณหาย) */
+    private fun applyMode() {
         if (mode == VoiceMode.OFF) { onStatus("ปิดเสียง"); return }
         val locale = localeFor(mode)
         val result = tts.setLanguage(locale)
         ready = result != TextToSpeech.LANG_MISSING_DATA && result != TextToSpeech.LANG_NOT_SUPPORTED
-        if (ready) {
-            tts.voices?.firstOrNull { it.locale.language == locale.language }?.let { tts.voice = it }
-            onStatus("เสียง${if (mode == VoiceMode.THAI) "ภาษาไทย" else "ภาษาอังกฤษ"}พร้อม")
-        } else onStatus("ไม่พบเสียงที่เลือกในเครื่อง")
+        val name = if (mode == VoiceMode.THAI) "ภาษาไทย" else "ภาษาอังกฤษ"
+        if (!ready) { onStatus("ไม่พบเสียง$name กรุณาติดตั้ง Speech Services by Google"); return }
+        val candidates = try { tts.voices?.filter { it.locale.language == locale.language } } catch (_: Exception) { null } ?: emptyList()
+        (candidates.firstOrNull { it.isOffline() } ?: candidates.firstOrNull())?.let { tts.voice = it }
+        onStatus("เสียง$name พร้อม")
+    }
+
+    private fun Voice.isOffline() =
+        !isNetworkConnectionRequired && !features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
+
+    /** เครื่องยนต์ TTS ล้ม (HyperOS มักฆ่า service ตอนประหยัดแบตฯ) → สร้างใหม่ แล้วพูดซ้ำข้อความล่าสุด */
+    private fun recover(text: String? = null) {
+        if (text != null) pendingText = text
+        if (retries >= 3) { onStatus("เสียงขัดข้อง — ลองเปิดแอปใหม่"); return }
+        retries++
+        ready = false
+        try { tts.shutdown() } catch (_: Exception) {}
+        tts = TextToSpeech(appContext, this)
+        onStatus("กำลังเปิดระบบเสียงใหม่")
+    }
+
+    fun setMode(newMode: VoiceMode) {
+        mode = newMode
+        retries = 0
+        applyMode()
     }
 
     fun speakChainage(meters: Int): String {
@@ -70,10 +97,18 @@ class ThaiDistanceSpeaker(
     }
 
     private fun speakNow(text: String) {
-        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "trip-distance-${System.currentTimeMillis()}")
+        audio.requestAudioFocus(focusRequest)
+        val rc = tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "trip-distance-${System.currentTimeMillis()}")
+        if (rc != TextToSpeech.SUCCESS) {
+            audio.abandonAudioFocusRequest(focusRequest)
+            recover(text)
+        } else retries = 0
     }
 
-    fun shutdown() = tts.shutdown()
+    fun shutdown() {
+        audio.abandonAudioFocusRequest(focusRequest)
+        tts.shutdown()
+    }
 
     private fun localeFor(value: VoiceMode) = if (value == VoiceMode.ENGLISH) Locale.US else Locale("th", "TH")
 }

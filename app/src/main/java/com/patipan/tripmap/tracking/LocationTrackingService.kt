@@ -39,7 +39,7 @@ class LocationTrackingService : Service() {
         super.onCreate()
         locationClient = LocationServices.getFusedLocationProviderClient(this)
         speaker = ThaiDistanceSpeaker(this) { status ->
-            TrackingBus.update(TrackingBus.state.value.copy(ttsStatus = status))
+            TrackingBus.modify { it.copy(ttsStatus = status) }
         }
         createChannel()
     }
@@ -66,7 +66,7 @@ class LocationTrackingService : Service() {
         TrackingBus.update(TrackingState(isTracking = true, startedAt = startedAt, ttsStatus = TrackingBus.state.value.ttsStatus, startChainage = startChainage, voiceMode = voiceMode))
         startForeground(NOTIFICATION_ID, notification(0.0))
         if (ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-            TrackingBus.update(TrackingBus.state.value.copy(isTracking = false))
+            TrackingBus.modify { it.copy(isTracking = false) }
             stopSelf(); return
         }
         val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1000L)
@@ -95,18 +95,20 @@ class LocationTrackingService : Service() {
             }
         }
         previousChainage = update.chainageMeters
-        TrackingBus.update(TrackingBus.state.value.copy(
+        val speedKmh = if (location.hasSpeed()) location.speed * 3.6f else 0f
+        val snapshotPoints = sessionPoints.toList()
+        TrackingBus.modify { it.copy(
             isTracking = true,
             startedAt = startedAt,
             chainageMeters = update.chainageMeters,
             traveledDistanceMeters = update.traveledMeters,
             accuracyMeters = location.accuracy,
-            speedKmh = if (location.hasSpeed()) location.speed * 3.6f else 0f,
-            points = sessionPoints.toList(),
+            speedKmh = speedKmh,
+            points = snapshotPoints,
             lastSpokenText = spokenText,
             startChainage = startChainage,
             voiceMode = voiceMode
-        ))
+        ) }
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(update.chainageMeters))
     }
 
@@ -115,7 +117,7 @@ class LocationTrackingService : Service() {
         locationClient.removeLocationUpdates(callback)
         val snapshot = TrackingBus.state.value
         val endedAt = System.currentTimeMillis()
-        TrackingBus.update(snapshot.copy(isTracking = false, speedKmh = 0f, ttsStatus = "กำลังบันทึกทริปและตรวจทางแยกจาก OSM…"))
+        TrackingBus.modify { it.copy(isTracking = false, speedKmh = 0f, ttsStatus = "กำลังบันทึกทริปและตรวจทางแยกจาก OSM…") }
         stopForeground(STOP_FOREGROUND_REMOVE)
         scope.launch {
             val dao = (application as TripMapApplication).database.tripDao()
@@ -146,7 +148,7 @@ class LocationTrackingService : Service() {
                 ) })
             }
             // อัปเดตหน้าจอ เผื่อยังเปิดค้างอยู่ ให้เห็นจุดที่ระบบดึงจาก OSM มาเพิ่มด้วย
-            TrackingBus.update(TrackingBus.state.value.copy(junctions = merged, ttsStatus = "บันทึกทริปแล้ว"))
+            TrackingBus.modify { it.copy(junctions = merged, ttsStatus = "บันทึกทริปแล้ว") }
             stopSelf()
         }
     }

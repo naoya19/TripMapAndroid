@@ -35,9 +35,23 @@ android {
         applicationId = "com.patipan.tripmap"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "1.7.0"
+        // CI ส่ง -PappVersionCode=run_number+100 มา (ต้องเพิ่มขึ้นเสมอ เพื่ออัพเดตทับได้); build ในเครื่องใช้ 17
+        val vc = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 17
+        versionCode = vc
+        versionName = "1.8.0 (build $vc)"
         manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey
+    }
+
+    // ลงชื่อ release ด้วย keystore ถาวรจาก CI secret — ถ้าคีย์เปลี่ยน แอปจะอัพเดตทับตัวเดิมไม่ได้
+    val ksPath = System.getenv("KEYSTORE_PATH")
+    if (ksPath != null && File(ksPath).exists()) {
+        signingConfigs.create("release") {
+            storeFile = File(ksPath)
+            storePassword = System.getenv("KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("KEY_ALIAS")
+            keyPassword = System.getenv("KEY_PASSWORD")
+        }
+        buildTypes.getByName("release").signingConfig = signingConfigs.getByName("release")
     }
 
     buildFeatures {

@@ -1,0 +1,47 @@
+name: Build APK and publish release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: android-actions/setup-android@v3
+
+      - name: Prepare keys
+        env:
+          MAPS_API_KEY: ${{ secrets.MAPS_API_KEY }}
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          echo "MAPS_API_KEY=$MAPS_API_KEY" > local.properties
+          if [ -n "$KEYSTORE_B64" ]; then echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"; fi
+
+      - name: Test and build
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/release.jks
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          VC=$((${{ github.run_number }} + 100))
+          if [ -f "$KEYSTORE_PATH" ]; then TASK=assembleRelease; else TASK=assembleDebug; fi
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest $TASK -PappVersionCode=$VC --no-daemon
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VC=$((${{ github.run_number }} + 100))
+          cp "$(find app/build/outputs/apk -name '*.apk' | head -1)" "TripMap-build-$VC.apk"
+          gh release create "build-$VC" "TripMap-build-$VC.apk" --target "${{ github.sha }}" --latest \
+            --title "TripMap build $VC" --notes "$(git log -1 --pretty=%s)"

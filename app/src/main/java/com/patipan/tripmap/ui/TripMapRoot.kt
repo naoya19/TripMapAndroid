@@ -2,6 +2,7 @@ package com.patipan.tripmap.ui
 
 import android.content.Context
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,6 +24,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.model.BitmapDescriptorFactory
 import com.google.android.gms.maps.model.CameraPosition
@@ -36,6 +39,9 @@ import com.patipan.tripmap.data.TripWithPoints
 import com.patipan.tripmap.share.*
 import com.patipan.tripmap.tracking.*
 import com.patipan.tripmap.osm.OsmJunctionLookup
+import com.patipan.tripmap.update.UpdateChecker
+import android.content.Intent
+import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -68,6 +74,12 @@ fun TripMapRoot(
     val trips by viewModel.trips.collectAsState()
     val selectedTrip by viewModel.selectedTrip.collectAsState()
     var tab by remember { mutableIntStateOf(0) }
+    val appContext = LocalContext.current.applicationContext
+    LaunchedEffect(Unit) { UpdateChecker.check(appContext) } // เงียบ ๆ ตอนเปิดแอป; ผิดพลาดก็ข้าม
+
+    // Back ทีละชั้น: รายละเอียดทริป → รายการประวัติ → หน้าทริป → (ค่อยออกจากแอป)
+    BackHandler(enabled = selectedTrip != null) { viewModel.closeTrip() }
+    BackHandler(enabled = selectedTrip == null && tab != 0) { tab = 0 }
 
     if (selectedTrip != null) {
         HistoryDetailScreen(
@@ -113,6 +125,7 @@ private fun TripScreen(
     onClearNotice: () -> Unit
 ) {
     val context = LocalContext.current
+    val pendingUpdate by UpdateChecker.update.collectAsState()
     var diagnosticsOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
     var panelOpen by remember { mutableStateOf(false) }
@@ -141,6 +154,16 @@ private fun TripScreen(
 
     var shownDraft by remember { mutableStateOf<SegmentDraft?>(null) }
     LaunchedEffect(draft) { if (draft != null) shownDraft = draft }
+
+    // Back ทีละชั้น: แผงชั้นข้อมูล → แผงเพิ่มเติม → ยกเลิกช่วงที่กำลังเลือก → ออกจากโหมดวาด
+    BackHandler(enabled = layersOpen || panelOpen || segmentDraft != null || layerState.drawMode) {
+        when {
+            layersOpen -> layersOpen = false
+            panelOpen -> panelOpen = false
+            segmentDraft != null -> { segmentDraft = null; shownDraft = null }
+            else -> layerState = layerState.copy(drawMode = false)
+        }
+    }
 
     Box(modifier.fillMaxSize()) {
 
@@ -188,7 +211,7 @@ private fun TripScreen(
                     "สลับโหมดวาด/ดู"
                 ) { layerState = layerState.copy(drawMode = !layerState.drawMode); segmentDraft = null; shownDraft = null }
                 HudIconButton(Icons.Default.Layers, "ชั้นข้อมูล") { layersOpen = true; panelOpen = false }
-                HudIconButton(Icons.Default.Settings, "ตั้งค่าจุดเริ่มและเสียง") { settingsOpen = true }
+                HudIconButton(Icons.Default.Settings, "ตั้งค่าจุดเริ่มและเสียง", badge = pendingUpdate != null) { settingsOpen = true }
                 HudIconButton(Icons.Default.Info, "ตรวจสอบ Maps API") { diagnosticsOpen = true }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -426,6 +449,29 @@ private fun DraftActionsBar(
     }
 }
 
+/** หน้าแก้ไขเต็มจอ (แทน AlertDialog) — พื้นที่กว้าง ปุ่มกดง่าย; ปุ่ม Back ของมือถือปิดหน้านี้ก่อน */
+@Composable
+private fun EditorPage(
+    title: String,
+    onDismiss: () -> Unit,
+    text: @Composable () -> Unit,
+    confirmButton: @Composable () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onDismiss) { Icon(Icons.Default.ArrowBack, "ย้อนกลับ") }
+                    Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    confirmButton()
+                }
+                HorizontalDivider()
+                Box(Modifier.weight(1f).fillMaxWidth().padding(16.dp)) { text() }
+            }
+        }
+    }
+}
+
 @Composable
 private fun RoadSegmentDialog(
     segment: RoadSegment,
@@ -454,10 +500,9 @@ private fun RoadSegmentDialog(
     val carriage = attrs.carriagewayWidthMeters
     val total = attrs.totalWidthMeters
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Default.Straighten, null) },
-        title = { Text(if (segment.id == 0L) "เพิ่มช่วงของถนน" else "แก้ไขช่วงของถนน") },
+    EditorPage(
+        title = if (segment.id == 0L) "เพิ่มช่วงของถนน" else "แก้ไขช่วงของถนน",
+        onDismiss = onDismiss,
         text = {
             // ✅เพิ่ม scroll — เนื้อหาเยอะต้องเลื่อนได้
             Column(
@@ -615,8 +660,7 @@ private fun RoadSegmentDialog(
                     note = note.trim()
                 ))
             }) { Text("บันทึก") }
-        },
-        dismissButton = { TextButton(onDismiss) { Text("ยกเลิก") } }
+        }
     )
 }
 
@@ -645,10 +689,9 @@ private fun JunctionEditDialog(
     val fromSegment = segments.at(junction.nearestChainageMeters)
     val eff = junction.effective(segments)
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Default.Place, null) },
-        title = { Text("แก้ไขจุดทางแยก") },
+    EditorPage(
+        title = "แก้ไขจุดทางแยก",
+        onDismiss = onDismiss,
         text = {
             Column(
                 Modifier.verticalScroll(rememberScrollState()),
@@ -793,8 +836,7 @@ private fun JunctionEditDialog(
                     photoRef = photoRef.trim().ifBlank { null }
                 ))
             }) { Text("บันทึก") }
-        },
-        dismissButton = { TextButton(onDismiss) { Text("ยกเลิก") } }
+        }
     )
 }
 
@@ -829,10 +871,11 @@ private fun HudChainage(label: String, sub: String, tracking: Boolean, modifier:
 }
 
 @Composable
-private fun HudIconButton(icon: ImageVector, description: String, onClick: () -> Unit) {
+private fun HudIconButton(icon: ImageVector, description: String, badge: Boolean = false, onClick: () -> Unit) {
     HudSurface(onClick = onClick) {
         Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
             Icon(icon, description, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
+            if (badge) Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(9.dp).background(Color.Red, RoundedCornerShape(50)))
         }
     }
 }
@@ -969,8 +1012,38 @@ private fun ChainageSettingsDialog(initialConfig: StartChainageConfig, initialVo
                 FilterChip(voice == VoiceMode.ENGLISH, { voice = VoiceMode.ENGLISH }, label = { Text("English") })
                 FilterChip(voice == VoiceMode.OFF, { voice = VoiceMode.OFF }, label = { Text("ปิดเสียง") })
             }
+            HorizontalDivider()
+            AboutUpdate()
         }
     }, confirmButton = { TextButton({ onSave(StartChainageConfig(startMeters, direction), voice) }) { Text("บันทึก") } }, dismissButton = { TextButton(onDismiss) { Text("ยกเลิก") } })
+}
+
+@Composable
+private fun AboutUpdate() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val update by UpdateChecker.update.collectAsState()
+    var checking by remember { mutableStateOf(false) }
+    Text("เวอร์ชันที่ติดตั้ง: build ${UpdateChecker.installedBuild(context)}", style = MaterialTheme.typography.bodySmall)
+    val u = update
+    if (u != null) {
+        Button({ context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u.apkUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }, Modifier.fillMaxWidth()) {
+            Text("มีเวอร์ชันใหม่ (build ${u.build}) — แตะเพื่อดาวน์โหลดและติดตั้ง")
+        }
+    } else {
+        OutlinedButton({
+            checking = true
+            scope.launch {
+                val r = UpdateChecker.check(context)
+                checking = false
+                Toast.makeText(context, when (r) {
+                    UpdateChecker.Result.ERROR -> "เช็คอัพเดตไม่ได้ ตรวจสอบอินเทอร์เน็ต"
+                    UpdateChecker.Result.LATEST -> "เป็นเวอร์ชันล่าสุดแล้ว"
+                    UpdateChecker.Result.NEW -> "มีเวอร์ชันใหม่"
+                }, Toast.LENGTH_SHORT).show()
+            }
+        }, Modifier.fillMaxWidth(), enabled = !checking) { Text(if (checking) "กำลังเช็ค…" else "เช็คอัพเดต") }
+    }
 }
 
 @Composable
@@ -1289,9 +1362,21 @@ private fun chainageMarkers(points: List<TrackPoint>, interval: Int = 100, confi
     points.drop(1).forEach { if (it.chainageMeters > maximum + 1) { forward += it; maximum = it.chainageMeters } }
     val result = mutableListOf<ChainageMarker>()
     val end = floor(maximum / 100).toInt() * 100
+    var idx = 0
     for (meters in 0..end step interval) {
         if (selectedKm != null && meters / 1000 != selectedKm) continue
-        forward.minByOrNull { abs(it.chainageMeters - meters) }?.let { result += ChainageMarker(meters, config.displayMeters(meters.toDouble()), it) }
+        while (idx < forward.lastIndex && forward[idx].chainageMeters < meters) idx++
+        val b = forward[idx]
+        val a = if (idx > 0) forward[idx - 1] else b
+        // แทรกค่าระหว่างจุด GPS สองจุด ป้ายจะได้ตรงตำแหน่ง กม. จริง แม้สัญญาณขาดช่วงยาว
+        val span = b.chainageMeters - a.chainageMeters
+        val t = if (span > 0.0) ((meters - a.chainageMeters) / span).coerceIn(0.0, 1.0) else 0.0
+        val at = b.copy(
+            latitude = a.latitude + (b.latitude - a.latitude) * t,
+            longitude = a.longitude + (b.longitude - a.longitude) * t,
+            chainageMeters = meters.toDouble()
+        )
+        result += ChainageMarker(meters, config.displayMeters(meters.toDouble()), at)
     }
     return result
 }
@@ -1465,6 +1550,7 @@ private fun HistoryDetailScreen(
     var draft by remember { mutableStateOf<SegmentDraft?>(null) }
     var shownDraft by remember { mutableStateOf<SegmentDraft?>(null) }
     LaunchedEffect(draft) { if (draft != null) shownDraft = draft }
+    BackHandler(enabled = drawMode) { if (draft != null) { draft = null; shownDraft = null } else drawMode = false }
 
     val scope = rememberCoroutineScope()
 
