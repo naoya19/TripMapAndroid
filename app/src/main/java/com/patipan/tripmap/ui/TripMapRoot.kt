@@ -223,7 +223,20 @@ private fun TripScreen(
         }
 
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
-            AnimatedVisibility(visible = shownDraft != null && layerState.drawMode && layerState.showSegments) {
+            if (layerState.drawMode) draft?.takeIf { it.end != null }?.let { d ->
+                DraftActionsBar(
+                    draft = d, config = active,
+                    onCancel = { segmentDraft = null; shownDraft = null },
+                    onContinue = {
+                        val e = d.end!!
+                        editSegment = RoadSegment(
+                            startChainageMeters = minOf(d.start, e).toInt(),
+                            endChainageMeters = maxOf(d.start, e).toInt()
+                        )
+                    }
+                )
+            }
+            AnimatedVisibility(visible = shownDraft != null && draft?.end == null && layerState.drawMode && layerState.showSegments) {
                 shownDraft?.let { sd ->
                     DraftInfoBar(
                         draft = sd, config = active,
@@ -273,24 +286,6 @@ private fun TripScreen(
             onSave = { TrackingBus.replaceSegmentRange(it); editSegment = null },
             onDelete = { TrackingBus.removeSegment(seg.id); editSegment = null }
         )
-    }
-
-    if (layerState.drawMode) {
-        draft?.let { d ->
-            if (d.end != null) {
-                DraftActionsBar(
-                    draft = d, config = active,
-                    onCancel = { segmentDraft = null; shownDraft = null },
-                    onContinue = {
-                        val e = d.end!!
-                        editSegment = RoadSegment(
-                            startChainageMeters = minOf(d.start, e).toInt(),
-                            endChainageMeters = maxOf(d.start, e).toInt()
-                        )
-                    }
-                )
-            }
-        }
     }
 
     if (settingsOpen) ChainageSettingsDialog(configuredStart, configuredVoice, { settingsOpen = false }) { start, voice ->
@@ -454,6 +449,7 @@ private fun DraftActionsBar(
 private fun EditorPage(
     title: String,
     onDismiss: () -> Unit,
+    actions: @Composable () -> Unit = {},
     text: @Composable () -> Unit,
     confirmButton: @Composable () -> Unit
 ) {
@@ -463,10 +459,11 @@ private fun EditorPage(
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onDismiss) { Icon(Icons.Default.ArrowBack, "ย้อนกลับ") }
                     Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    actions()
                     confirmButton()
                 }
                 HorizontalDivider()
-                Box(Modifier.weight(1f).fillMaxWidth().padding(16.dp)) { text() }
+                Box(Modifier.weight(1f).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp)) { text() }
             }
         }
     }
@@ -503,6 +500,7 @@ private fun RoadSegmentDialog(
     EditorPage(
         title = if (segment.id == 0L) "เพิ่มช่วงของถนน" else "แก้ไขช่วงของถนน",
         onDismiss = onDismiss,
+        actions = { if (segment.id != 0L) IconButton(onDelete) { Icon(Icons.Default.Delete, "ลบช่วงนี้", tint = MaterialTheme.colorScheme.error) } },
         text = {
             // ✅เพิ่ม scroll — เนื้อหาเยอะต้องเลื่อนได้
             Column(
@@ -643,7 +641,7 @@ private fun RoadSegmentDialog(
                     label = { Text("หมายเหตุภาคสนาม") }, minLines = 2
                 )
 
-                TextButton(onDelete) { Text("ลบช่วงนี้", color = MaterialTheme.colorScheme.error) }
+                Spacer(Modifier.height(72.dp)) // เว้นท้ายหน้า ไม่ให้ปุ่มสุดท้ายชิดขอบ/แถบนำทาง
             }
         },
         confirmButton = {
@@ -692,6 +690,7 @@ private fun JunctionEditDialog(
     EditorPage(
         title = "แก้ไขจุดทางแยก",
         onDismiss = onDismiss,
+        actions = { IconButton(onDelete) { Icon(Icons.Default.Delete, "ลบจุดนี้", tint = MaterialTheme.colorScheme.error) } },
         text = {
             Column(
                 Modifier.verticalScroll(rememberScrollState()),
@@ -820,7 +819,7 @@ private fun JunctionEditDialog(
 
                 OutlinedTextField(note, { note = it.take(300) }, Modifier.fillMaxWidth(), label = { Text("หมายเหตุภาคสนาม") }, minLines = 2)
                 OutlinedTextField(photoRef, { photoRef = it.take(200) }, Modifier.fillMaxWidth(), label = { Text("รหัสรูปอ้างอิง") }, singleLine = true)
-                TextButton(onDelete) { Text("ลบจุดนี้", color = MaterialTheme.colorScheme.error) }
+                Spacer(Modifier.height(72.dp))
             }
         },
         confirmButton = {
@@ -1611,7 +1610,7 @@ private fun HistoryDetailScreen(
                 onUndo = { draft = draft?.undo() }
             )
 
-            AnimatedVisibility(visible = shownDraft != null && drawMode) {
+            AnimatedVisibility(visible = shownDraft != null && draft?.end == null && drawMode) {
                 shownDraft?.let { sd ->
                     DraftInfoBar(
                         draft = sd, config = tripConfig, compact = true,
@@ -1638,7 +1637,12 @@ private fun HistoryDetailScreen(
                 }
             }
 
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // โหมดวาด: ซ่อนรายละเอียดทั้งหมด ให้แผนที่ใช้พื้นที่เต็ม เหลือแค่แถบปุ่มด้านล่าง
+            if (drawMode) Spacer(Modifier.navigationBarsPadding().height(8.dp))
+            else Column(
+                Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState()).navigationBarsPadding().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(SimpleDateFormat("d MMMM yyyy, HH:mm", Locale("th", "TH")).format(Date(trip.startedAt)), fontWeight = FontWeight.SemiBold)
                 Row(Modifier.fillMaxWidth()) {
                     Stat("ระยะสุทธิ", "%.2f กม.".format(trip.netDistanceMeters / 1000), Modifier.weight(1f))
