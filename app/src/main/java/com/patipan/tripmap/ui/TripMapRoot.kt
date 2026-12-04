@@ -1271,6 +1271,7 @@ private fun RealtimeMap(
 
     pendingJunctionLatLng?.let { latLng ->
         AddJunctionDialog(
+            suggested = guessJunctionSide(points, latLng.latitude, latLng.longitude),
             onDismiss = { pendingJunctionLatLng = null },
             onConfirm = { type, side ->
                 onAddJunction(JunctionPoint(
@@ -1299,37 +1300,42 @@ private fun DeleteJunctionDialog(junction: JunctionPoint, onDismiss: () -> Unit,
     )
 }
 
+/** แตะค้างบนแผนที่ → เลือกชนิด+ด้านได้ในการแตะครั้งเดียว (ปุ่มใหญ่ ไม่ต้องกด "บันทึก") ปุ่มด้านที่เดาจากตำแหน่งที่แตะจะเด่นกว่า */
 @Composable
-private fun AddJunctionDialog(onDismiss: () -> Unit, onConfirm: (JunctionType, JunctionSide) -> Unit) {
-    var type by remember { mutableStateOf(JunctionType.THREE_WAY) }
-    var side by remember { mutableStateOf(JunctionSide.RIGHT) }
+private fun AddJunctionDialog(suggested: JunctionSide?, onDismiss: () -> Unit, onConfirm: (JunctionType, JunctionSide) -> Unit) {
+    @Composable
+    fun Pick(label: String, type: JunctionType, side: JunctionSide, modifier: Modifier, highlight: Boolean = false) {
+        val click = { onConfirm(type, side) }
+        if (highlight) Button(click, modifier.height(56.dp)) { Text(label) }
+        else OutlinedButton(click, modifier.height(56.dp)) { Text(label) }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Default.Place, null) },
-        title = { Text("เพิ่มจุดทางแยก") },
+        title = { Text("เพิ่มทางแยก — แตะเลือกได้เลย") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("ประเภททางแยก", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(type == JunctionType.THREE_WAY, { type = JunctionType.THREE_WAY }, label = { Text("3 แยก") })
-                    FilterChip(type == JunctionType.FOUR_WAY, { type = JunctionType.FOUR_WAY }, label = { Text("4 แยก") })
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    when (suggested) {
+                        JunctionSide.LEFT -> "แนะนำ: ด้านซ้าย (ดูจากตำแหน่งที่แตะ)"
+                        JunctionSide.RIGHT -> "แนะนำ: ด้านขวา (ดูจากตำแหน่งที่แตะ)"
+                        else -> "ด้านซ้าย/ขวาเทียบทิศทางเดินทาง"
+                    }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline
+                )
+                Text("3 แยก", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Pick("◀ แยกซ้าย", JunctionType.THREE_WAY, JunctionSide.LEFT, Modifier.weight(1f), suggested == JunctionSide.LEFT)
+                    Pick("แยกขวา ▶", JunctionType.THREE_WAY, JunctionSide.RIGHT, Modifier.weight(1f), suggested == JunctionSide.RIGHT)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(type == JunctionType.T, { type = JunctionType.T }, label = { Text("ทางตัวที") })
-                    FilterChip(type == JunctionType.LEFT_TURN, { type = JunctionType.LEFT_TURN }, label = { Text("กลับซ้าย") })
+                Pick("✚ 4 แยก (ทั้งสองด้าน)", JunctionType.FOUR_WAY, JunctionSide.BOTH, Modifier.fillMaxWidth())
+                Text("ทางตัวที", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Pick("◀ ตัวที ซ้าย", JunctionType.T, JunctionSide.LEFT, Modifier.weight(1f), suggested == JunctionSide.LEFT)
+                    Pick("ตัวที ขวา ▶", JunctionType.T, JunctionSide.RIGHT, Modifier.weight(1f), suggested == JunctionSide.RIGHT)
                 }
-                if (type == JunctionType.THREE_WAY || type == JunctionType.T) {
-                    Text("ด้านแขนแยก (เทียบทิศทางเดินทาง)", style = MaterialTheme.typography.labelMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(side == JunctionSide.LEFT, { side = JunctionSide.LEFT }, label = { Text("ซ้าย") })
-                        FilterChip(side == JunctionSide.RIGHT, { side = JunctionSide.RIGHT }, label = { Text("ขวา") })
-                    }
-                } else {
-                    Text("4 แยก จะตั้งแขนแยกทั้งสองด้านให้อัตโนมัติ", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
-                }
+                Pick("กลับซ้าย", JunctionType.LEFT_TURN, JunctionSide.LEFT, Modifier.fillMaxWidth())
             }
         },
-        confirmButton = { TextButton({ onConfirm(type, if (type == JunctionType.FOUR_WAY) JunctionSide.BOTH else side) }) { Text("บันทึก") } },
+        confirmButton = {},
         dismissButton = { TextButton(onDismiss) { Text("ยกเลิก") } }
     )
 }
@@ -2008,7 +2014,7 @@ private fun HistoryMap(
         }
     }
     pendingAdd?.let { latLng ->
-        AddJunctionDialog(onDismiss = { pendingAdd = null }) { type, side ->
+        AddJunctionDialog(guessJunctionSide(points, latLng.latitude, latLng.longitude), onDismiss = { pendingAdd = null }) { type, side ->
             onAddJunction(JunctionPoint(
                 id = System.nanoTime(), latitude = latLng.latitude, longitude = latLng.longitude,
                 type = type, side = side, source = JunctionSource.MANUAL,
