@@ -40,6 +40,9 @@ import com.patipan.tripmap.share.*
 import com.patipan.tripmap.tracking.*
 import com.patipan.tripmap.osm.OsmJunctionLookup
 import com.patipan.tripmap.update.UpdateChecker
+import com.patipan.tripmap.share.JunctionFileImport
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Intent
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
@@ -1574,6 +1577,21 @@ private fun HistoryDetailScreen(
     BackHandler(enabled = drawMode) { if (draft != null) { draft = null; shownDraft = null } else drawMode = false }
 
     val scope = rememberCoroutineScope()
+    val junctionFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            osmMessage = try {
+                val r = withContext(Dispatchers.IO) {
+                    val bytes = context.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+                    val raws = JunctionFileImport.parseRaw(bytes, uri.lastPathSegment.orEmpty())
+                    JunctionFileImport.toJunctions(raws, points, junctions)
+                }
+                onAddJunctions(trip.id, r.junctions)
+                if (r.total == 0) "ไม่พบจุดในไฟล์"
+                else "นำเข้าทางแยก ${r.junctions.size} จุด จาก ${r.total} (ซ้ำ ${r.duplicates}, ไกลเส้นทางเกิน 150 ม. ${r.farFromRoute})"
+            } catch (e: Exception) { "นำเข้าไม่สำเร็จ: ${e.message}" }
+        }
+    }
 
     Scaffold(topBar = {
         TopAppBar(
@@ -1718,6 +1736,9 @@ private fun HistoryDetailScreen(
                         Spacer(Modifier.width(8.dp)); Text(if (osmSyncing) "กำลังตรวจทางแยก…" else "ดึง/เพิ่มทางแยกจาก OSM")
                     }
                     osmMessage?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline) }
+                }
+                OutlinedButton(onClick = { junctionFilePicker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.FileUpload, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("นำเข้าทางแยกจากไฟล์ (KMZ/KML/CSV)")
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ShareButton({ exportOpen = true }, Icons.Default.FileUpload, "Export", Modifier.weight(1f), filled = true)
