@@ -124,7 +124,7 @@ object DxfExporter {
             val label = if (g.items.size == 1) {
                 "${first.type.label()} (${sideLabel(first.side)})"
             } else {
-                val arms = 2 + g.items.sumOf { if (it.path.size >= 2 || it.side != JunctionSide.BOTH) 1 else 2 }
+                val arms = 2 + g.items.map { if (it.path.size >= 2 || it.side != JunctionSide.BOTH) 1 else 2 }.sum()
                 val plain = g.items.all { it.type == JunctionType.THREE_WAY || it.type == JunctionType.FOUR_WAY }
                 if (plain) "$arms แยก" else g.items.map { it.type.label() }.distinct().joinToString(" + ")
             }
