@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -536,8 +537,13 @@ private fun RoadSegmentDialog(
     onDelete: () -> Unit
 ) {
     var name by remember { mutableStateOf(segment.name) }
-    var start by remember { mutableIntStateOf(segment.startChainageMeters) }
-    var end by remember { mutableIntStateOf(segment.endChainageMeters) }
+    // ช่องกรอกใช้รูปแบบเลข กม. เหมือนที่แสดงบนถนน (0+000) แล้วแปลงกลับเป็นระยะจากจุดเริ่มเส้นทาง
+    var startText by remember { mutableStateOf(chainageInput(config.displayMeters(segment.startChainageMeters.toDouble()))) }
+    var endText by remember { mutableStateOf(chainageInput(config.displayMeters(segment.endChainageMeters.toDouble()))) }
+    val rawA = displayToRoute(smartChainage(startText), config)
+    val rawB = displayToRoute(smartChainage(endText), config)
+    val start = minOf(rawA, rawB).coerceAtLeast(0)
+    val end = maxOf(rawA, rawB).coerceAtLeast(0)
     var lanes by remember { mutableIntStateOf(segment.lanes) }
     var laneWidth by remember { mutableStateOf(segment.laneWidthMeters?.let { fmtNum(it) } ?: "3.5") }
     // ไม่เปิดให้กรอก "กว้างรวม" เองอีกต่อไป (ดูหมายเหตุด้านล่าง) — คำนวณจากเลน × กว้าง/เลน เสมอ
@@ -581,14 +587,8 @@ private fun RoadSegmentDialog(
                 )
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        start.toString(), { start = it.filter(Char::isDigit).toIntOrNull() ?: 0 },
-                        Modifier.weight(1f), label = { Text("เริ่ม (เมตร)") }, singleLine = true
-                    )
-                    OutlinedTextField(
-                        end.toString(), { end = it.filter(Char::isDigit).toIntOrNull() ?: 0 },
-                        Modifier.weight(1f), label = { Text("จบ (เมตร)") }, singleLine = true
-                    )
+                    ChainageField(startText, { startText = it }, "เริ่ม เช่น 1+000", Modifier.weight(1f))
+                    ChainageField(endText, { endText = it }, "จบ เช่น 2+500", Modifier.weight(1f))
                 }
 
                 // ✅ ชิป 5 อันเท่ากัน — weight(1f) ไม่ล้น
@@ -1818,8 +1818,8 @@ private fun ExportDialog(
     var endText by remember { mutableStateOf(chainageInput(config.displayMeters(maxRoute.toDouble()))) }
     var interval by remember { mutableIntStateOf(1_000) }
     var format by remember { mutableStateOf(ReportFormat.PNG) }
-    val startDisplay = parseChainageInput(startText).coerceAtLeast(0)
-    val endDisplay = parseChainageInput(endText).coerceAtLeast(0)
+    val startDisplay = smartChainage(startText).coerceAtLeast(0)
+    val endDisplay = smartChainage(endText).coerceAtLeast(0)
     val rawStart = if (config.direction == ChainageDirection.LT) startDisplay - config.meters else config.meters - startDisplay
     val rawEnd = if (config.direction == ChainageDirection.LT) endDisplay - config.meters else config.meters - endDisplay
     val routeStart = minOf(rawStart, rawEnd).coerceIn(0, maxRoute)
@@ -1831,8 +1831,8 @@ private fun ExportDialog(
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("เลือกช่วงหลัก กม. ที่ต้องการส่งออก และเลือกระยะป้าย", style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(startText, { startText = it.filter { c -> c.isDigit() || c == '+' }.take(12) }, Modifier.weight(1f), label = { Text("เริ่ม เช่น 9+500") }, singleLine = true)
-                    OutlinedTextField(endText, { endText = it.filter { c -> c.isDigit() || c == '+' }.take(12) }, Modifier.weight(1f), label = { Text("ถึง เช่น 12+000") }, singleLine = true)
+                    ChainageField(startText, { startText = it }, "เริ่ม เช่น 9+500", Modifier.weight(1f))
+                    ChainageField(endText, { endText = it }, "ถึง เช่น 12+000", Modifier.weight(1f))
                 }
                 Text("ช่วงที่จะ Export: ${chainageLabel(config.displayMeters(routeStart.toDouble()), config.direction)} – ${chainageLabel(config.displayMeters(routeEnd.toDouble()), config.direction)}", style = MaterialTheme.typography.labelMedium)
                 if (segments.isNotEmpty()) {
@@ -1867,6 +1867,36 @@ private fun ExportDialog(
             }, enabled = points.size > 1) { Text("Export") }
         },
         dismissButton = { TextButton(onDismiss) { Text("ยกเลิก") } }
+    )
+}
+
+/**
+ * อ่านเลข กม. ที่ผู้ใช้พิมพ์เป็นเมตรแสดงผล: "1+500" → 1500, "1" → 1000 (เติม +000 ให้), "2500" → 2500 (= 2+500)
+ * เลข 1–3 หลักถือเป็น กม. เลข 4 หลักขึ้นไปถือเป็นเมตรรวม
+ */
+internal fun smartChainage(text: String): Int {
+    if ('+' in text) return parseChainageInput(text)
+    val d = text.filter(Char::isDigit).take(8)
+    val n = d.toIntOrNull() ?: return 0
+    return if (d.length <= 3) n * 1000 else n
+}
+
+/** กลับจากเลข กม. ที่แสดง เป็นระยะจากจุดเริ่มเส้นทาง (ตรงข้ามกับ StartChainageConfig.displayMeters) */
+private fun displayToRoute(display: Int, config: StartChainageConfig): Int =
+    if (config.direction == ChainageDirection.LT) display - config.meters else config.meters - display
+
+/** ช่องกรอก กม.: พิมพ์อิสระ พอออกจากช่องจะจัดรูปเป็น 0+000 ให้เอง */
+@Composable
+private fun ChainageField(text: String, onText: (String) -> Unit, label: String, modifier: Modifier = Modifier) {
+    var wasFocused by remember { mutableStateOf(false) }
+    OutlinedTextField(
+        text, { onText(it.filter { c -> c.isDigit() || c == '+' }.take(12)) },
+        modifier.onFocusChanged { f ->
+            if (wasFocused && !f.isFocused) onText(chainageInput(smartChainage(text)))
+            wasFocused = f.isFocused
+        },
+        label = { Text(label) }, singleLine = true,
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Phone)
     )
 }
 
