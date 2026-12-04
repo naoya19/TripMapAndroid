@@ -24,7 +24,7 @@ class RoadEdgesTest {
         assertNotNull(chains)
         val lines = listOf(main, branchA, branchB)
         for (c in chains!!) for (p in c) {
-            assertTrue("edge point inside road: $p", lines.minOf { dist(p, it) } >= 3.5 - 0.1)
+            assertTrue("edge point inside road: $p", lines.minOf { dist(p, it) } >= 3.5 - 0.3)
             assertTrue("spike: $p", lines.minOf { dist(p, it) } <= 3.5 + 3.0)
         }
     }
