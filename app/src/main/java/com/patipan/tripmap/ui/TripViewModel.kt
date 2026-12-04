@@ -12,6 +12,8 @@ import com.patipan.tripmap.data.TripEntity
 import com.patipan.tripmap.data.TripWithPoints
 import com.patipan.tripmap.share.TripArchive
 import com.patipan.tripmap.tracking.JunctionPoint
+import com.patipan.tripmap.tracking.decodePath
+import com.patipan.tripmap.tracking.encodePath
 import com.patipan.tripmap.tracking.JunctionSide
 import com.patipan.tripmap.tracking.JunctionSource
 import com.patipan.tripmap.tracking.JunctionType
@@ -224,7 +226,8 @@ fun JunctionPoint.toEntity(tripId: Long) = JunctionEntity(
     widthMeters = widthMeters,
     shoulderMeters = shoulderMeters,
     surface = surface,
-    photoRef = photoRef
+    photoRef = photoRef,
+    path = encodePath(path)
 )
 
 fun JunctionEntity.toDomain() = JunctionPoint(
@@ -241,7 +244,8 @@ fun JunctionEntity.toDomain() = JunctionPoint(
     widthMeters = widthMeters,
     shoulderMeters = shoulderMeters,
     surface = surface,
-    photoRef = photoRef
+    photoRef = photoRef,
+    path = decodePath(path)
 )
 
 fun RoadSegment.toEntity(tripId: Long) = RoadSegmentEntity(

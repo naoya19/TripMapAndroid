@@ -13,8 +13,7 @@ import com.patipan.tripmap.MainActivity
 import com.patipan.tripmap.TripMapApplication
 import com.patipan.tripmap.data.TripEntity
 import com.patipan.tripmap.data.TrackPointEntity
-import com.patipan.tripmap.data.JunctionEntity
-import com.patipan.tripmap.osm.OsmJunctionLookup
+import com.patipan.tripmap.ui.toEntity
 import com.patipan.tripmap.voice.ThaiDistanceSpeaker
 import kotlinx.coroutines.*
 import kotlin.math.floor
@@ -117,7 +116,7 @@ class LocationTrackingService : Service() {
         locationClient.removeLocationUpdates(callback)
         val snapshot = TrackingBus.state.value
         val endedAt = System.currentTimeMillis()
-        TrackingBus.modify { it.copy(isTracking = false, speedKmh = 0f, ttsStatus = "กำลังบันทึกทริปและตรวจทางแยกจาก OSM…") }
+        TrackingBus.modify { it.copy(isTracking = false, speedKmh = 0f, ttsStatus = "กำลังบันทึกทริป…") }
         stopForeground(STOP_FOREGROUND_REMOVE)
         scope.launch {
             val dao = (application as TripMapApplication).database.tripDao()
@@ -134,21 +133,10 @@ class LocationTrackingService : Service() {
                 accuracyMeters = p.accuracyMeters, timestamp = p.timestamp, chainageMeters = p.chainageMeters
             ) })
 
-            // ตรวจทางแยกจาก OSM อัตโนมัติหลังจบทริป แล้วรวมกับจุดที่ผู้ใช้แตะระบุเองระหว่างทริป
-            // (จุดที่แตะเองไว้ในระยะใกล้กัน ถือว่าเป็นจุดเดียวกัน ไม่เพิ่มซ้ำ)
-            val osmJunctions = (OsmJunctionLookup.fetchJunctions(snapshot.points) as? OsmJunctionLookup.Result.Success)?.junctions ?: emptyList()
-            val merged = snapshot.junctions + osmJunctions.filter { osm ->
-                snapshot.junctions.none { haversineMeters(it.latitude, it.longitude, osm.latitude, osm.longitude) < 15.0 }
-            }
-            if (merged.isNotEmpty()) {
-                dao.insertJunctions(merged.map { j -> JunctionEntity(
-                    tripId = tripId, latitude = j.latitude, longitude = j.longitude,
-                    type = j.type.name, side = j.side.name, source = j.source.name,
-                    nearestChainageMeters = j.nearestChainageMeters, timestamp = j.timestamp
-                ) })
-            }
-            // อัปเดตหน้าจอ เผื่อยังเปิดค้างอยู่ ให้เห็นจุดที่ระบบดึงจาก OSM มาเพิ่มด้วย
-            TrackingBus.modify { it.copy(junctions = merged, ttsStatus = "บันทึกทริปแล้ว") }
+            // toEntity เก็บค่าถนน/หมายเหตุ/เส้นทางแยกครบ (เดิมบันทึกแค่ตำแหน่งกับชนิด ค่าที่แก้ระหว่างทริปหาย)
+            if (snapshot.junctions.isNotEmpty()) dao.insertJunctions(snapshot.junctions.map { it.copy(id = 0).toEntity(tripId) })
+            snapshot.roadSegments.forEach { dao.insertSegment(it.copy(id = 0).toEntity(tripId)) }
+            TrackingBus.modify { it.copy(ttsStatus = "บันทึกทริปแล้ว") }
             stopSelf()
         }
     }

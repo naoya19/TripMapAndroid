@@ -69,7 +69,9 @@ data class JunctionEntity(
     val widthMeters: Double? = null,
     val shoulderMeters: Double? = null,
     val surface: String = SurfaceKind.UNKNOWN,
-    val photoRef: String? = null
+    val photoRef: String? = null,
+    // ── v1.9: เส้นทางแยกที่วาดเอง "lat,lon;lat,lon" ──
+    val path: String? = null
 )
 
 /** ช่วงของถนน — ข้อมูลความกว้าง/เลน/ไหล่ทาง/ผิว ที่ใช้ตลอดช่วง ไม่ใช่เฉพาะจุด
@@ -190,7 +192,7 @@ interface TripDao {
 
 @Database(
     entities = [TripEntity::class, TrackPointEntity::class, JunctionEntity::class, RoadSegmentEntity::class],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class TripDatabase : RoomDatabase() {
@@ -267,10 +269,17 @@ abstract class TripDatabase : RoomDatabase() {
             }
         }
 
+        /** v1.9 — เส้นทางแยกที่วาดเอง (nullable จึงไม่ต้องใส่ DEFAULT) */
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE junctions ADD COLUMN path TEXT")
+            }
+        }
+
         fun create(context: Context): TripDatabase = Room.databaseBuilder(
             context.applicationContext, TripDatabase::class.java, "trip-map.db"
         ).addMigrations(
-            MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6
+            MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7
         ).build()
     }
 }

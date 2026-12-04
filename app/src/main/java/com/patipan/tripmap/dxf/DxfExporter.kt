@@ -80,6 +80,13 @@ object DxfExporter {
             val jXy = project(j.latitude, j.longitude)
             val (basePt, tangent) = RoadGeometry.nearestPointAndTangent(routeXy, jXy)
             val normal = RoadGeometry.Pt(-tangent.y, tangent.x)
+            if (j.path.size >= 2) {
+                // แยกที่ผู้ใช้วาดตามแผนที่: เริ่มที่จุดบนถนนหลัก แล้วตามจุดที่วาดไปจนสุดทาง
+                return@flatMap listOf(Branch(
+                    centerline = listOf(basePt) + j.path.drop(1).map { project(it.lat, it.lng) },
+                    chainage = j.nearestChainageMeters
+                ))
+            }
             val sides = when (j.side) {
                 JunctionSide.RIGHT -> listOf(-1.0)
                 JunctionSide.LEFT -> listOf(1.0)
@@ -123,8 +130,8 @@ object DxfExporter {
         writer.defineLayer("SURVEY_NOTE", 6)
         segments.forEachIndexed { index, seg -> writer.defineLayer(segmentLayerName(index), seg.colorIndex) }
 
-        val allX = routeXy.map { it.x } + branches.map { it.centerline[1].x }
-        val allY = routeXy.map { it.y } + branches.map { it.centerline[1].y }
+        val allX = routeXy.map { it.x } + branches.flatMap { b -> b.centerline.map { it.x } }
+        val allY = routeXy.map { it.y } + branches.flatMap { b -> b.centerline.map { it.y } }
         writer.writeHeader(allX.min(), allY.min(), allX.max(), allY.max())
         writer.writeTables()
         writer.writeEmptyBlocks()

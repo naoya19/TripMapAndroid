@@ -66,13 +66,14 @@ object TripArchive {
                 zip.closeEntry()
 
                 zip.putNextEntry(ZipEntry("junctions.csv"))
-                zip.write("id,latitude,longitude,type,side,source,nearestChainageMeters,timestamp,note,lanes,widthMeters,shoulderMeters,surface,photoRef\n".toByteArray(StandardCharsets.UTF_8))
+                zip.write("id,latitude,longitude,type,side,source,nearestChainageMeters,timestamp,note,lanes,widthMeters,shoulderMeters,surface,photoRef,path\n".toByteArray(StandardCharsets.UTF_8))
                 junctions.forEach { j ->
                     val line = listOf(
                         j.id, j.latitude, j.longitude, j.type.name, j.side.name, j.source.name,
                         j.nearestChainageMeters, j.timestamp,
                         csvText(j.note), j.lanes ?: "", j.widthMeters ?: "", j.shoulderMeters ?: "",
-                        j.surface, csvText(j.photoRef ?: "")
+                        j.surface, csvText(j.photoRef ?: ""),
+                        encodePath(j.path) ?: ""
                     ).joinToString(",") + "\n"
                     zip.write(line.toByteArray(StandardCharsets.UTF_8))
                 }
@@ -138,7 +139,8 @@ object TripArchive {
                                     widthMeters = v.getOrNull(10)?.toDoubleOrNull(),
                                     shoulderMeters = v.getOrNull(11)?.toDoubleOrNull(),
                                     surface = v.getOrNull(12)?.takeIf { it.isNotEmpty() } ?: SurfaceKind.UNKNOWN,
-                                    photoRef = v.getOrNull(13)?.takeIf { it.isNotEmpty() }
+                                    photoRef = v.getOrNull(13)?.takeIf { it.isNotEmpty() },
+                                    path = decodePath(v.getOrNull(14))
                                 )
                             }
                         }
@@ -195,7 +197,8 @@ object TripArchive {
                     0, id, j.latitude, j.longitude, j.type.name, j.side.name, j.source.name,
                     j.nearestChainageMeters, j.timestamp,
                     note = j.note, lanes = j.lanes, widthMeters = j.widthMeters,
-                    shoulderMeters = j.shoulderMeters, surface = j.surface, photoRef = j.photoRef
+                    shoulderMeters = j.shoulderMeters, surface = j.surface, photoRef = j.photoRef,
+                    path = encodePath(j.path)
                 )
             })
             // ✅ เพิ่ม laneWidthMeters เป็นอาร์กิวเมนต์ที่ 7

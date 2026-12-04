@@ -47,7 +47,9 @@ data class JunctionPoint(
     val widthMeters: Double? = null,
     val shoulderMeters: Double? = null,
     val surface: String = SurfaceKind.UNKNOWN,
-    val photoRef: String? = null
+    val photoRef: String? = null,
+    /** เส้นทางแยกที่วาดตามแผนที่ (จุดแรกอยู่บนถนนหลัก) — ว่าง = แยกแบบจุดเดียว ส่งออกเป็นแขนตรง */
+    val path: List<GeoPoint> = emptyList()
 )
 
 /** ช่วงของถนน — ข้อมูลความกว้าง/เลน/ไหล่ทาง/ผิว ที่ใช้ตลอดช่วง ไม่ใช่เฉพาะจุด
