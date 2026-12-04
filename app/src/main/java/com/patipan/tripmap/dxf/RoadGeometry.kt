@@ -21,12 +21,12 @@ object RoadGeometry {
     private val gf = GeometryFactory()
 
     /**
-     * ความละเอียดพิกัดสำหรับ union — 1 มิลลิเมตร
+     * ความละเอียดพิกัดสำหรับ union — 1 มิลลิเมตร (scale = 1000 ช่องต่อเมตร; เดิมใส่ 0.001 = ตาราง 1 กม. ทำให้ polygon ยุบว่าง)
      *
      * ต่ำกว่าความแม่น GPS มือถือ (3–5 ม.) มาก จึงไม่กระทบงานสำรวจ
      * แต่พอที่จะทำให้พิกัดที่ควรตรงกันหมดกลายเป็นตรงกันจริง
      */
-    private val PRECISION_MODEL = PrecisionModel(0.001)
+    private val PRECISION_MODEL = PrecisionModel(1000.0)
 
     data class Pt(val x: Double, val y: Double)
 
