@@ -21,7 +21,14 @@ class RoadEdgesTest {
         val branchA = listOf(Pt(500.0, 0.0), Pt(518.0, 9.0), Pt(502.5, 0.0))
         val branchB = listOf(Pt(500.0, 0.0), Pt(502.0, 12.5))
         val chains = RoadGeometry.roadEdges(main, listOf(branchA, branchB), 3.5, 1.2, true, true)
-        assertNotNull(chains)
+        if (chains == null) {
+            val polys = listOf(RoadGeometry.roadPolygon(main, 3.5)) + RoadGeometry.branchPolygons(branchA, 3.5) + RoadGeometry.branchPolygons(branchB, 3.5)
+            val u = RoadGeometry.unionAll(polys)
+            val sm = RoadGeometry.smooth(u, 1.2)
+            val surf = RoadGeometry.surfacePolygons(sm)
+            val ch = RoadGeometry.trimCaps(surf, listOf(main.first(), main.last(), branchA.last(), branchB.last()), 5.0)
+            throw AssertionError("polys=${polys.map { it.geometryType + it.isValid + it.area }} union=${u.geometryType}/${u.area} smooth=${sm.geometryType}/${sm.area} surf=${surf.size} chains=${ch.size}/${ch.sumOf { it.size }}")
+        }
         val lines = listOf(main, branchA, branchB)
         for (c in chains!!) for (p in c) {
             assertTrue("edge point inside road: $p", lines.minOf { dist(p, it) } >= 3.5 - 0.1)
