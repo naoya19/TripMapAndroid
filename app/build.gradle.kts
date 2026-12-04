@@ -28,6 +28,7 @@ if (mapsApiKey.startsWith("DUMMY_KEY")) {
 }
 
 android {
+    testOptions { unitTests.all { it.testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL } } }
     namespace = "com.patipan.tripmap"
     compileSdk = 35
 
