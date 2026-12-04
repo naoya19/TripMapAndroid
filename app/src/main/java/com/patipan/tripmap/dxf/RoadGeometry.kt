@@ -168,6 +168,16 @@ object RoadGeometry {
     }
 
 
+    /** ตัดเส้นให้เหลือเฉพาะส่วนที่อยู่นอก [cutters] (เช่น เส้นไหล่ทางที่ต้องหยุดตรงปากทางแยก) */
+    fun cutLines(line: List<Pt>, cutters: List<Polygon>): List<List<Pt>> {
+        if (cutters.isEmpty() || line.size < 2) return listOf(line)
+        val ls = gf.createLineString(line.map { Coordinate(it.x, it.y) }.toTypedArray())
+        val diff = runCatching {
+            ls.difference(gf.createGeometryCollection(cutters.toTypedArray()).buffer(0.0))
+        }.getOrNull() ?: return listOf(line)
+        return mutableListOf<List<Pt>>().also { collectLines(diff, it) }
+    }
+
     private fun polyLength(pts: List<Pt>): Double =
         pts.zipWithNext().sumOf { (a, b) -> hypot(b.x - a.x, b.y - a.y) }
 

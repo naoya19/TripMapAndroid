@@ -28,4 +28,12 @@ class RoadEdgesTest {
             assertTrue("spike: $p", lines.minOf { dist(p, it) } <= 3.5 + 3.0)
         }
     }
+
+    @Test fun shoulderLineStopsAtBranchMouth() {
+        val shoulder = (0..100).map { Pt(it * 1.0, 3.5) }
+        val cutters = RoadGeometry.branchPolygons(listOf(Pt(50.0, 0.0), Pt(50.0, 30.0)), 3.5)
+        val pieces = RoadGeometry.cutLines(shoulder, cutters)
+        assertTrue(pieces.size == 2)
+        assertTrue(pieces.all { piece -> piece.none { it.x > 46.6 && it.x < 53.4 } })
+    }
 }

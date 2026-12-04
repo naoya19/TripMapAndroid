@@ -158,7 +158,17 @@ object DxfExporter {
 
         // ── เส้นกึ่งกลาง (ทั้งเส้นหลักและแขนแยก) ──
         if (options.includeCenterline) {
-            writer.writePolyline("ROUTE_CENTERLINE", routeXy.map { doubleArrayOf(it.x, it.y) })
+            // ถนนจำนวนเลนคี่ไม่มีเส้นแบ่งตรงกลาง → ไม่ลงเส้นกึ่งกลางสีน้ำเงินในช่วงนั้น
+            // (เลนคู่: เส้นกึ่งกลางทับเส้นแบ่งเลนแบบพอดี จึงคงไว้)
+            fun oddLanes(sp: Span) = (sp.segment?.attributes()?.lanes ?: 0) % 2 == 1
+            if (spans.none { oddLanes(it) }) {
+                writer.writePolyline("ROUTE_CENTERLINE", routeXy.map { doubleArrayOf(it.x, it.y) })
+            } else {
+                spans.filterNot { oddLanes(it) }.forEach { sp ->
+                    val pts = sp.points.map { project(it.latitude, it.longitude) }
+                    if (pts.size > 1) writer.writePolyline("ROUTE_CENTERLINE", pts.map { doubleArrayOf(it.x, it.y) })
+                }
+            }
             branches.forEach { b ->
                 writer.writePolyline("ROUTE_CENTERLINE", b.centerline.map { doubleArrayOf(it.x, it.y) })
             }
@@ -222,8 +232,10 @@ object DxfExporter {
             if (options.includeRoadEdge && attrs.shoulderEachSide > 0) {
                 RoadGeometry.shoulderEdgeOffsets(carriageway, attrs.shoulderEachSide).forEach { off ->
                     val edge = RoadGeometry.offsetPolyline(centerLine, off)
-                    if (edge.size > 1) {
-                        writer.writePolyline("SHOULDER_EDGE", edge.map { doubleArrayOf(it.x, it.y) })
+                    // เส้นไหล่ทางหยุดตรงปากทางแยก ไม่พาดผ่านปากแยกที่ถนนแยกมาบรรจบ
+                    val cutters = spanBranches.flatMap { RoadGeometry.branchPolygons(it.centerline, halfWidth) }
+                    if (edge.size > 1) RoadGeometry.cutLines(edge, cutters).forEach { piece ->
+                        if (piece.size > 1) writer.writePolyline("SHOULDER_EDGE", piece.map { doubleArrayOf(it.x, it.y) })
                     }
                 }
             }

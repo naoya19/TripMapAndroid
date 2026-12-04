@@ -179,10 +179,11 @@ private fun TripScreen(
             locationGranted = locationGranted,
             config = active,
             drawMode = layerState.drawMode,
+            branchTool = layerState.drawMode && drawTool == DrawTool.BRANCH,
             bottomInset = when {
                 layersOpen -> 430.dp
                 panelOpen -> 336.dp
-                layerState.drawMode && drawTool == DrawTool.BRANCH -> 210.dp
+                layerState.drawMode && drawTool == DrawTool.BRANCH -> 150.dp
                 draftVisible -> 184.dp
                 else -> 112.dp
             },
@@ -413,24 +414,20 @@ private fun DrawToolBar(
         Modifier.fillMaxWidth().padding(horizontal = 10.dp),
         shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 8.dp
     ) {
-        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 FilterChip(tool == DrawTool.BRANCH, { onTool(DrawTool.BRANCH) }, label = { Text("วาดทางแยก") }, modifier = Modifier.weight(1f))
                 FilterChip(tool == DrawTool.SEGMENT, { onTool(DrawTool.SEGMENT) }, label = { Text("ช่วงถนน") }, modifier = Modifier.weight(1f))
             }
             if (tool == DrawTool.BRANCH) {
-                Text(
-                    when (branchCount) {
-                        0 -> "แตะที่ถนนหลักตรงปากทางแยก แล้วแตะต่อเนื่องไปตามแนวถนนที่แยกออกไป"
-                        1 -> "แตะจุดถัดไปตามแนวถนนที่แยกออกไป (ตอนนี้ 1 จุด)"
-                        else -> "$branchCount จุด — แตะเพิ่มได้อีก หรือกด “บันทึกทางแยก”"
-                    },
-                    style = MaterialTheme.typography.bodySmall
-                )
+                // คำแนะนำบรรทัดเดียวเฉพาะตอนยังไม่เริ่มวาด — หลังจากนั้นปุ่ม "บันทึก (n จุด)" บอกสถานะเอง
+                if (branchCount == 0) Text("แตะถนนหลักตรงปากแยก แล้วแตะต่อไปตามถนนที่แยกออกไป", style = MaterialTheme.typography.labelSmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onUndo, Modifier.weight(1f).height(48.dp), enabled = branchCount > 0) { Text("ย้อนจุด") }
-                    OutlinedButton(onClear, Modifier.weight(1f).height(48.dp), enabled = branchCount > 0) { Text("ล้าง") }
-                    Button(onSave, Modifier.weight(1.6f).height(48.dp), enabled = branchCount >= 2) { Text("บันทึกทางแยก") }
+                    OutlinedButton(onUndo, Modifier.weight(1f).height(44.dp), enabled = branchCount > 0, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("ย้อนจุด") }
+                    OutlinedButton(onClear, Modifier.weight(1f).height(44.dp), enabled = branchCount > 0, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("ล้าง") }
+                    Button(onSave, Modifier.weight(1.8f).height(44.dp), enabled = branchCount >= 2, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                        Text(if (branchCount >= 2) "บันทึก ($branchCount จุด)" else "บันทึกทางแยก")
+                    }
                 }
             }
         }
@@ -1143,6 +1140,8 @@ private fun RealtimeMap(
     locationGranted: Boolean,
     config: StartChainageConfig,
     drawMode: Boolean = false,
+    /** กำลังวาดทางแยก: ซ่อนแผงชิป/สไลด์ด้านล่างทั้งหมด ให้แผนที่ใช้พื้นที่เต็ม */
+    branchTool: Boolean = false,
     bottomInset: Dp = 12.dp,
     layerState: MapLayerState = MapLayerState(),
     draft: SegmentDraft? = null,
@@ -1281,7 +1280,7 @@ private fun RealtimeMap(
             containerColor = Color.White
         ) { Icon(Icons.Default.MyLocation, "ติดตามตำแหน่ง") }
 
-        Surface(Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = bottomInset), shape = MaterialTheme.shapes.medium, tonalElevation = 3.dp) {
+        if (!branchTool) Surface(Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = bottomInset), shape = MaterialTheme.shapes.medium, tonalElevation = 3.dp) {
             Column(Modifier.padding(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     FilterChip(!detailMode, { detailMode = false }, label = { Text("ภาพรวม · ทุก 1 กม.") })
@@ -1655,7 +1654,7 @@ private fun HistoryDetailScreen(
             HistoryMap(
                 points, junctions, Modifier.weight(1f), tripConfig,
                 roadSegments = segments, showSegments = showSegments,
-                drawMode = drawMode, draft = draft, branchDraft = branchDraft,
+                drawMode = drawMode, branchTool = drawMode && drawTool == DrawTool.BRANCH, draft = draft, branchDraft = branchDraft,
                 onMapTap = { latLng ->
                     if (drawTool == DrawTool.BRANCH) branchDraft = branchDraft + latLng
                     else if (points.size > 1) {
@@ -1917,6 +1916,8 @@ private fun HistoryMap(
     roadSegments: List<RoadSegment> = emptyList(),
     showSegments: Boolean = true,
     drawMode: Boolean = false,
+    /** กำลังวาดทางแยก: ซ่อนแผงชิป/สไลด์ด้านล่างทั้งหมด ให้แผนที่ใช้พื้นที่เต็ม */
+    branchTool: Boolean = false,
     draft: SegmentDraft? = null,
     branchDraft: List<LatLng> = emptyList(),
     onMapTap: (LatLng) -> Unit = {},
@@ -2024,7 +2025,7 @@ private fun HistoryMap(
                 )
             }
         }
-        Surface(Modifier.align(Alignment.BottomStart).padding(10.dp), shape = MaterialTheme.shapes.medium, tonalElevation = 3.dp) {
+        if (!branchTool) Surface(Modifier.align(Alignment.BottomStart).padding(10.dp), shape = MaterialTheme.shapes.medium, tonalElevation = 3.dp) {
             Column(Modifier.padding(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     FilterChip(!detailMode, { detailMode = false }, label = { Text("ภาพรวม · 1 กม.") })
