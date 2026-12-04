@@ -30,43 +30,59 @@ import kotlin.math.min
  * ต้องเรียกจาก background thread (เช่น Dispatchers.IO) เพราะทำ network I/O แบบ blocking
  */
 object OsmJunctionLookup {
-    private const val OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+    // เซิร์ฟเวอร์ Overpass สาธารณะ — ตัวหลักมักแน่น จึงลองตัวสำรองต่อให้อัตโนมัติ
+    private val OVERPASS_URLS = listOf(
+        "https://overpass-api.de/api/interpreter",
+        "https://overpass.private.coffee/api/interpreter",
+        "https://overpass.kumi.systems/api/interpreter"
+    )
+    private const val CHUNK_DIAGONAL_METERS = 2500.0 // แบ่งเส้นทางยาวเป็นท่อน ๆ ส่งคำถามเล็ก ๆ แทนกรอบใหญ่ครั้งเดียว
+    // ทางเดินเท้า/ทางจักรยาน ไม่ใช่ทางแยกของถนน — ตัดทิ้งเพื่อลดข้อมูลและจุดแยกเทียม
+    private const val EXCLUDED_HIGHWAYS = "footway|steps|cycleway|corridor|pedestrian|bridleway|proximity|construction|raceway"
     private const val MATCH_RADIUS_METERS = 15.0
     private const val BBOX_MARGIN_DEGREES = 0.003 // ~300 ม.
 
     sealed class Result {
-        data class Success(val junctions: List<JunctionPoint>) : Result()
+        data class Success(val junctions: List<JunctionPoint>, val failedChunks: Int = 0, val totalChunks: Int = 1) : Result()
         data class Failure(val message: String) : Result()
     }
 
     fun fetchJunctions(points: List<TrackPoint>): Result {
         if (points.size < 2) return Result.Success(emptyList())
         return try {
-            val minLat = points.minOf { it.latitude } - BBOX_MARGIN_DEGREES
-            val maxLat = points.maxOf { it.latitude } + BBOX_MARGIN_DEGREES
-            val minLon = points.minOf { it.longitude } - BBOX_MARGIN_DEGREES
-            val maxLon = points.maxOf { it.longitude } + BBOX_MARGIN_DEGREES
-
-            val query = """
-                [out:json][timeout:25];
-                way["highway"]($minLat,$minLon,$maxLat,$maxLon);
-                out body;
-                >;
-                out skel qt;
-            """.trimIndent()
-
-            val json = postOverpass(query) ?: return Result.Failure("เชื่อมต่อ OSM ไม่สำเร็จ (ไม่มีอินเทอร์เน็ต หรือ Overpass ไม่ตอบสนอง)")
-            val (ways, nodes) = parseElements(json)
-
+            val chunks = chunkRoute(points)
+            val ways = LinkedHashMap<Long, OsmWay>()
+            val nodes = LinkedHashMap<Long, OsmNode>()
+            var failed = 0
+            for (chunk in chunks) {
+                val minLat = chunk.minOf { it.latitude } - BBOX_MARGIN_DEGREES
+                val maxLat = chunk.maxOf { it.latitude } + BBOX_MARGIN_DEGREES
+                val minLon = chunk.minOf { it.longitude } - BBOX_MARGIN_DEGREES
+                val maxLon = chunk.maxOf { it.longitude } + BBOX_MARGIN_DEGREES
+                val query = """
+                    [out:json][timeout:25];
+                    way["highway"]["highway"!~"^($EXCLUDED_HIGHWAYS)$"]($minLat,$minLon,$maxLat,$maxLon);
+                    out body;
+                    >;
+                    out skel qt;
+                """.trimIndent()
+                val json = postOverpass(query)
+                if (json == null) { failed++; continue }
+                val (w, n) = parseElements(json)
+                w.forEach { ways[it.id] = it }
+                n.forEach { nodes[it.id] = it }
+            }
+            if (failed == chunks.size) return Result.Failure("เชื่อมต่อ OSM ไม่สำเร็จ ลองทุกเซิร์ฟเวอร์แล้ว (ไม่มีอินเทอร์เน็ต หรือ Overpass ไม่ตอบสนอง) — ลองใหม่อีกครั้งภายหลัง")
+            val ways0 = ways.values.toList(); val nodes0 = nodes.values.toList()
             val waysAtNode = HashMap<Long, MutableSet<Long>>()
-            for (way in ways) {
+            for (way in ways0) {
                 for (nodeId in way.nodeIds.toSet()) {
                     waysAtNode.getOrPut(nodeId) { mutableSetOf() }.add(way.id)
                 }
             }
             val degreeByNode = waysAtNode.mapValues { it.value.size }
 
-            val candidates = nodes.filter { (degreeByNode[it.id] ?: 0) >= 3 }
+            val candidates = nodes0.filter { (degreeByNode[it.id] ?: 0) >= 3 }
             val junctions = mutableListOf<JunctionPoint>()
             for (node in candidates) {
                 val nearest = points.minByOrNull { haversineMeters(it.latitude, it.longitude, node.lat, node.lon) } ?: continue
@@ -81,7 +97,7 @@ object OsmJunctionLookup {
                     nearestChainageMeters = nearest.chainageMeters
                 )
             }
-            Result.Success(dedupe(junctions))
+            Result.Success(dedupe(junctions), failed, chunks.size)
         } catch (e: Exception) {
             Result.Failure(e.message ?: "เกิดข้อผิดพลาดไม่ทราบสาเหตุ")
         }
@@ -135,19 +151,45 @@ object OsmJunctionLookup {
         return ways to nodes
     }
 
+    /** แบ่งเส้นทางเป็นท่อนที่กรอบทแยงไม่เกิน [CHUNK_DIAGONAL_METERS] (ท่อนต่อเนื่องใช้จุดต่อกัน) */
+    internal fun chunkRoute(points: List<TrackPoint>): List<List<TrackPoint>> {
+        val chunks = mutableListOf<MutableList<TrackPoint>>()
+        var cur = mutableListOf<TrackPoint>()
+        for (p in points) {
+            cur += p
+            val diag = haversineMeters(cur.minOf { it.latitude }, cur.minOf { it.longitude }, cur.maxOf { it.latitude }, cur.maxOf { it.longitude })
+            if (diag >= CHUNK_DIAGONAL_METERS) { chunks += cur; cur = mutableListOf(p) }
+        }
+        if (cur.size >= 2 || chunks.isEmpty()) chunks += cur
+        return chunks
+    }
+
+    /** ลองทีละเซิร์ฟเวอร์ รอบละหนึ่งครั้ง สูงสุด 2 รอบ (พักสั้น ๆ ระหว่างรอบ) — ได้ผลลัพธ์แรกที่สำเร็จ */
     private fun postOverpass(query: String): JSONObject? {
-        val connection = (URL(OVERPASS_URL).openConnection() as HttpURLConnection).apply {
+        repeat(2) { round ->
+            for (url in OVERPASS_URLS) postOnce(url, query)?.let { return it }
+            if (round == 0) Thread.sleep(2_000)
+        }
+        return null
+    }
+
+    private fun postOnce(url: String, query: String): JSONObject? {
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
-            connectTimeout = 15_000
-            readTimeout = 25_000
+            connectTimeout = 10_000
+            readTimeout = 30_000
             setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+            // เซิร์ฟเวอร์สาธารณะบางตัวปฏิเสธคำขอที่ไม่มี User-Agent ที่ระบุตัวแอป
+            setRequestProperty("User-Agent", "TripMapAndroid/1.8 (https://github.com/naoya19/TripMapAndroid)")
+            setRequestProperty("Accept", "application/json")
         }
         return try {
             OutputStreamWriter(connection.outputStream).use { it.write("data=" + URLEncoder.encode(query, "UTF-8")) }
             if (connection.responseCode !in 200..299) return null
             val body = BufferedReader(InputStreamReader(connection.inputStream)).use { it.readText() }
-            JSONObject(body)
+            // Overpass ที่ติดโหลดบางครั้งตอบ 200 พร้อม "remark: runtime error" และข้อมูลไม่ครบ → ถือว่าล้มเหลว
+            JSONObject(body).takeIf { !it.optString("remark").contains("error", ignoreCase = true) }
         } catch (e: Exception) {
             null
         } finally {

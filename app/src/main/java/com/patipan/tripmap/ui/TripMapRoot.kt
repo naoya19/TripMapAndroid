@@ -965,7 +965,7 @@ private fun ExtraPanel(state: TrackingState, context: Context) {
                                 is OsmJunctionLookup.Result.Success -> {
                                     TrackingBus.addJunctions(result.junctions)
                                     if (result.junctions.isEmpty()) "ไม่พบทางแยกจาก OSM ในเส้นทางนี้ — แตะค้างบนแผนที่เพื่อระบุเอง"
-                                    else "พบทางแยกจาก OSM ${result.junctions.size} จุด"
+                                    else "พบทางแยกจาก OSM ${result.junctions.size} จุด" + osmPartialNote(result)
                                 }
                                 is OsmJunctionLookup.Result.Failure -> "ดึงข้อมูล OSM ไม่สำเร็จ: ${result.message}"
                             }
@@ -1299,6 +1299,9 @@ private fun DeleteJunctionDialog(junction: JunctionPoint, onDismiss: () -> Unit,
         dismissButton = { TextButton(onDismiss) { Text("ยกเลิก") } }
     )
 }
+
+private fun osmPartialNote(r: OsmJunctionLookup.Result.Success) =
+    if (r.failedChunks > 0) " (ดึงไม่สำเร็จ ${r.failedChunks} จาก ${r.totalChunks} ช่วง — กดดึงอีกครั้งเพื่อเติม)" else ""
 
 /** แตะค้างบนแผนที่ → เลือกชนิด+ด้านได้ในการแตะครั้งเดียว (ปุ่มใหญ่ ไม่ต้องกด "บันทึก") ปุ่มด้านที่เดาจากตำแหน่งที่แตะจะเด่นกว่า */
 @Composable
@@ -1732,7 +1735,7 @@ private fun HistoryDetailScreen(
                                 is OsmJunctionLookup.Result.Success -> {
                                     val additions = result.junctions.filter { osm -> junctions.none { haversineMeters(it.latitude, it.longitude, osm.latitude, osm.longitude) < 15.0 } }
                                     onAddJunctions(trip.id, additions)
-                                    if (additions.isEmpty()) "ไม่พบทางแยกใหม่จาก OSM" else "เพิ่มทางแยกจาก OSM ${additions.size} จุด"
+                                    (if (additions.isEmpty()) "ไม่พบทางแยกใหม่จาก OSM" else "เพิ่มทางแยกจาก OSM ${additions.size} จุด") + osmPartialNote(result)
                                 }
                                 is OsmJunctionLookup.Result.Failure -> "ดึงข้อมูล OSM ไม่สำเร็จ: ${result.message}"
                             }
