@@ -79,8 +79,11 @@ class DxfWriter {
     }
 
     fun writeText(layer: String, text: String, x: Double, y: Double, height: Double = 2.5, style: String = "THAI") {
-        code(0, "TEXT"); code(8, layer); code(10, x); code(20, y); code(40, height); code(1, text); code(7, style)
+        code(0, "TEXT"); code(8, layer); code(10, x); code(20, y); code(40, height); code(1, cad(text)); code(7, style)
     }
+
+    /** ตัวอักษรนอก windows-874 (·, ≈, – ฯลฯ) จะกลายเป็น "?" ใน CAD — แทนด้วยตัวที่ใกล้เคียง */
+    private fun cad(t: String) = t.replace('·', '|').replace('≈', '~').replace('–', '-').replace('—', '-').replace('×', 'x')
 
     fun writeEof() { code(0, "EOF") }
 

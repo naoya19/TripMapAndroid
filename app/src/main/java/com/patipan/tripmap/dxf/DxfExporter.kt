@@ -5,6 +5,7 @@ import com.patipan.tripmap.data.SurfaceKind
 import com.patipan.tripmap.tracking.*
 import java.io.File
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
 
 /** แปลงเส้นทาง+จุดทางแยก+ช่วงถนน ให้เป็นไฟล์ DXF พร้อมเปิดใน AutoCAD โดยตรง
@@ -106,14 +107,32 @@ object DxfExporter {
             }
         }
 
+        // จุดแยกที่อยู่ติดกัน (≤ 12 ม.) ถือเป็นทางแยกเดียวกัน: นับแขนรวมแล้วเขียนป้ายเดียว
+        // เช่น วาดแขนแยก 2 เส้นที่หัวโค้งเดียวกัน = 4 แยก (ถนนหลัก 2 แขน + แขนแยก 2)
+        class JGroup(val pt: RoadGeometry.Pt, val items: MutableList<JunctionPoint> = mutableListOf())
+        val groups = mutableListOf<JGroup>()
+        for (j in junctions) {
+            val (basePt, _) = RoadGeometry.nearestPointAndTangent(routeXy, project(j.latitude, j.longitude))
+            val g = groups.firstOrNull { hypot(it.pt.x - basePt.x, it.pt.y - basePt.y) <= 12.0 }
+                ?: JGroup(basePt).also { groups += it }
+            g.items += j
+        }
         val junctionLabels = mutableListOf<Pair<RoadGeometry.Pt, String>>()
         val junctionNotes = mutableListOf<Pair<RoadGeometry.Pt, String>>()
-        for (j in junctions) {
-            val jXy = project(j.latitude, j.longitude)
-            val (basePt, _) = RoadGeometry.nearestPointAndTangent(routeXy, jXy)
-            junctionLabels += basePt to "${j.type.label()} (${sideLabel(j.side)})"
-            val summary = j.effective(segments).summary()
-            if (summary.isNotBlank()) junctionNotes += RoadGeometry.Pt(basePt.x + 3, basePt.y - 1.2) to summary
+        for (g in groups) {
+            val first = g.items.first()
+            val label = if (g.items.size == 1) {
+                "${first.type.label()} (${sideLabel(first.side)})"
+            } else {
+                val arms = 2 + g.items.sumOf { if (it.path.size >= 2 || it.side != JunctionSide.BOTH) 1 else 2 }
+                val plain = g.items.all { it.type == JunctionType.THREE_WAY || it.type == JunctionType.FOUR_WAY }
+                if (plain) "$arms แยก" else g.items.map { it.type.label() }.distinct().joinToString(" + ")
+            }
+            junctionLabels += g.pt to label
+            g.items.map { it.effective(segments).summary() }.filter { it.isNotBlank() }.distinct()
+                .forEachIndexed { i, text ->
+                    junctionNotes += RoadGeometry.Pt(g.pt.x + 3, g.pt.y - 1.2 - i * 1.8) to text
+                }
         }
 
         // ── เตรียมชั้น ──
@@ -166,32 +185,17 @@ object DxfExporter {
             }
 
             if (options.includeRoadEdge) {
-                // ── ขอบถนน: ลองผ่าน JTS ก่อน (โค้งมุมสวย) ──
-                val polygons = buildList {
-                    add(RoadGeometry.roadPolygon(centerLine, halfWidth))
-                    spanBranches.forEach { add(RoadGeometry.roadPolygon(it.centerline, halfWidth)) }
-                }
-                val smoothed = RoadGeometry.smooth(RoadGeometry.unionAll(polygons), options.cornerSmoothingMeters)
-                val surfacePolys = RoadGeometry.surfacePolygons(smoothed)
+                // ── ขอบถนน: ลองผ่าน JTS ก่อน (โค้งมุมสวย แขนแยกรวมกับถนนหลักเป็นรูปเดียว) ──
+                val chains = RoadGeometry.roadEdges(
+                    centerLine = centerLine,
+                    branches = spanBranches.map { it.centerline },
+                    halfWidth = halfWidth,
+                    smoothing = options.cornerSmoothingMeters,
+                    capStart = span.fromMeters <= 0.0,
+                    capEnd = span.toMeters >= maxChain
+                )
 
-                val freeEnds = buildList {
-                    if (span.fromMeters <= 0.0) add(centerLine.first())
-                    if (span.toMeters >= maxChain) add(centerLine.last())
-                    spanBranches.forEach { add(it.centerline.last()) }
-                }
-                val capRadius = halfWidth + options.cornerSmoothingMeters + 3.0
-                val chains = RoadGeometry.trimCaps(surfacePolys, freeEnds, capRadius)
-
-                // ── ตรวจว่าผล JTS ดูสมเหตุสมผลก่อนวาดจริง ──
-                // ปัญหาที่พบ: กับเส้นทางยาวมาก (เช่น 40+ กม.) union/buffer/trim บางครั้งพังแบบเงียบ ๆ
-                // แล้วคืน polygon เศษเล็ก ๆ ที่ผิดรูป (เช่น สี่เหลี่ยมใกล้จุด (0,0) ไม่กี่สิบจุด) แทนที่จะเป็น
-                // ขอบถนนจริงหลายพันจุดตลอดเส้นทาง — เดิมเช็คแค่ "วาดอะไรได้บ้างไหม" (drawn>0) ซึ่งเศษพัง ๆ
-                // นี้ก็นับว่า "วาดได้" ทำให้ตาข่ายนิรภัยไม่ทำงาน สุดท้ายขอบถนนทั้งเส้นหายไปเงียบ ๆ
-                // เปลี่ยนมาเช็คจำนวนจุดรวมเทียบกับเส้นกึ่งกลางแทน ถ้าน้อยผิดปกติให้ถือว่าพังจริง
-                val totalChainPoints = chains.sumOf { it.size }
-                val looksValid = totalChainPoints >= centerLine.size
-
-                if (looksValid) {
+                if (chains != null) {
                     chains.forEach { chain ->
                         if (chain.size > 1) {
                             writer.writePolyline(layer, chain.map { doubleArrayOf(it.x, it.y) })

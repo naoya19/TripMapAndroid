@@ -167,6 +167,60 @@ object RoadGeometry {
         }
     }
 
+
+    private fun polyLength(pts: List<Pt>): Double =
+        pts.zipWithNext().sumOf { (a, b) -> hypot(b.x - a.x, b.y - a.y) }
+
+    /**
+     * โพลิกอนผิวถนนของแขนแยก — ใช้ buffer ของ JTS จากเส้นกึ่งกลาง
+     *
+     * ต่างจาก [roadPolygon] ที่ออฟเซ็ตแบบ mitered: เส้นที่ผู้ใช้วาดมีมุมหักแหลมหรือย้อนกลับได้
+     * ซึ่ง miter จะพุ่งเป็นหนามยาว ส่วน buffer ปัดมุมเป็นวงกลมจึงไม่มีหนาม
+     */
+    fun branchPolygons(points: List<Pt>, halfWidth: Double): List<Polygon> {
+        val clean = ArrayList<Pt>()
+        for (p in points) if (clean.isEmpty() || hypot(p.x - clean.last().x, p.y - clean.last().y) >= 0.5) clean += p
+        if (clean.size < 2) return emptyList()
+        val line = gf.createLineString(clean.map { Coordinate(it.x, it.y) }.toTypedArray())
+        val params = BufferParameters(8, BufferParameters.CAP_FLAT, BufferParameters.JOIN_ROUND, 5.0)
+        val g = runCatching { BufferOp.bufferOp(line, halfWidth, params) }.getOrNull() ?: return emptyList()
+        return surfacePolygons(g)
+    }
+
+    /**
+     * ขอบถนนหลักรวมกับแขนแยก เป็นเส้นขอบรวมเส้นเดียว (ส่วนที่อยู่ในผิวถนนถูกตัดทิ้ง)
+     *
+     * @return null ถ้าผลดูผิดปกติ (สั้นกว่าสองขอบของถนนหลักมาก) — ผู้เรียกควรใช้ออฟเซ็ตตรงแทน
+     */
+    fun roadEdges(
+        centerLine: List<Pt>,
+        branches: List<List<Pt>>,
+        halfWidth: Double,
+        smoothing: Double,
+        capStart: Boolean,
+        capEnd: Boolean
+    ): List<List<Pt>>? {
+        val polygons = buildList {
+            add(roadPolygon(centerLine, halfWidth))
+            branches.forEach { b ->
+                val polys = branchPolygons(b, halfWidth)
+                if (polys.isNotEmpty()) addAll(polys) else add(roadPolygon(b, halfWidth))
+            }
+        }
+        val surface = surfacePolygons(smooth(unionAll(polygons), smoothing))
+        val freeEnds = buildList {
+            if (capStart) add(centerLine.first())
+            if (capEnd) add(centerLine.last())
+            branches.forEach { add(it.last()) }
+        }
+        // ขอบปิดปลายอยู่ห่างจากจุดปลายไม่เกินครึ่งความกว้าง ตัดแค่นั้นพอ ไม่กินถนนที่เหลือ
+        val chains = trimCaps(surface, freeEnds, halfWidth + 1.5)
+        // เดิมเทียบ "จำนวนจุด" กับเส้นกึ่งกลาง แต่ buffer/smooth ลดจำนวนจุดลงเองตามปกติ
+        // ผลที่ถูกต้องเลยถูกตีว่าพังแล้วถอยไปใช้ออฟเซ็ตตรง (ขอบแขนแยกทะลุถนนหลัก) — เทียบความยาวแทน
+        val chainLen = chains.sumOf { polyLength(it) }
+        return if (chains.isNotEmpty() && chainLen >= polyLength(centerLine) * 1.5) chains else null
+    }
+
     /**
      * เส้นขอบถนนจากการออฟเซ็ตโดยตรง ไม่ผ่าน JTS — ใช้เป็นตาข่ายนิรภัยเมื่อ geometry ซับซ้อนพัง
      *
