@@ -201,7 +201,7 @@ object DxfExporter {
                     branches = spanBranches.map { it.centerline },
                     halfWidth = halfWidth,
                     smoothing = options.cornerSmoothingMeters,
-                    capStart = span.fromMeters <= 0.0,
+                    capStart = span.fromMeters <= points.minOf { it.chainageMeters } + 0.5,
                     capEnd = span.toMeters >= maxChain
                 )
 

@@ -84,11 +84,7 @@ class ThaiDistanceSpeaker(
         if (mode == VoiceMode.OFF) return ""
         val km = meters / 1000
         val remainder = meters % 1000
-        val text = if (mode == VoiceMode.THAI) {
-            "กิโลเมตร${ThaiDistanceWords.number(km)} ${ThaiDistanceWords.number(remainder)}เมตร"
-        } else {
-            "Kilometer $km plus ${remainder.toString().padStart(3, '0')}"
-        }
+        val text = chainageSpeech(meters, mode == VoiceMode.THAI)
         if (ready) speakNow(text) else {
             pendingText = text
             onStatus("กำลังโหลดเสียง")
@@ -111,6 +107,17 @@ class ThaiDistanceSpeaker(
     }
 
     private fun localeFor(value: VoiceMode) = if (value == VoiceMode.ENGLISH) Locale.US else Locale("th", "TH")
+}
+
+/** ข้อความพูดเลข กม. — ไม่พูดคำว่า "กิโลเมตร/เมตร" พูดแต่เลข: 0+100 → "ศูนย์ หนึ่งร้อย", 2+000 → "สอง" */
+internal fun chainageSpeech(meters: Int, thai: Boolean): String {
+    val km = meters / 1000
+    val rest = meters % 1000
+    return if (thai) {
+        if (rest == 0) ThaiDistanceWords.number(km) else "${ThaiDistanceWords.number(km)} ${ThaiDistanceWords.number(rest)}"
+    } else {
+        if (rest == 0) "$km" else "$km $rest"
+    }
 }
 
 object ThaiDistanceWords {

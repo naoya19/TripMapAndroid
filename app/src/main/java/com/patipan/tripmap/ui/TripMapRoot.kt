@@ -978,6 +978,14 @@ private fun MainBar(
 
 @Composable
 private fun ExtraPanel(state: TrackingState, context: Context) {
+    var exportFormat by remember { mutableStateOf<ReportFormat?>(null) }
+    exportFormat?.let { f ->
+        ExportDialog(
+            state.points, state.startChainage, state.roadSegments, initialFormat = f,
+            onExport = { sel, fmt -> shareCurrent(context, state, fmt, sel) },
+            onDismiss = { exportFormat = null }
+        )
+    }
     Surface(Modifier.fillMaxWidth().padding(horizontal = 10.dp), shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 6.dp) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1001,10 +1009,10 @@ private fun ExtraPanel(state: TrackingState, context: Context) {
                 }
             }
             if (state.points.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ShareButton({ shareCurrent(context, state, ReportFormat.PNG) }, Icons.Default.Image, "รูป", Modifier.weight(1f))
-                ShareButton({ shareCurrent(context, state, ReportFormat.PDF) }, Icons.Default.PictureAsPdf, "PDF", Modifier.weight(1f))
-                ShareButton({ shareCurrent(context, state, ReportFormat.KMZ) }, Icons.Default.Place, "KMZ", Modifier.weight(1f))
-                ShareButton({ shareCurrent(context, state, ReportFormat.DXF) }, Icons.Default.Straighten, "DXF", Modifier.weight(1f))
+                ShareButton({ exportFormat = ReportFormat.PNG }, Icons.Default.Image, "รูป", Modifier.weight(1f))
+                ShareButton({ exportFormat = ReportFormat.PDF }, Icons.Default.PictureAsPdf, "PDF", Modifier.weight(1f))
+                ShareButton({ exportFormat = ReportFormat.KMZ }, Icons.Default.Place, "KMZ", Modifier.weight(1f))
+                ShareButton({ exportFormat = ReportFormat.DXF }, Icons.Default.Straighten, "DXF", Modifier.weight(1f))
             }
         }
     }
@@ -1377,7 +1385,7 @@ private fun junctionLabel(junction: JunctionPoint): String {
     return "${junction.type.label()} ($sideLabel)"
 }
 
-private fun shareCurrent(context: Context, state: TrackingState, format: ReportFormat) {
+private fun shareCurrent(context: Context, state: TrackingState, format: ReportFormat, selection: ExportSelection = ExportSelection()) {
     if (format == ReportFormat.DXF && state.points.size < 2) {
         Toast.makeText(context, "ต้องเดินอย่างน้อย 2 จุดก่อน จึงจะ Export DXF ได้", Toast.LENGTH_LONG).show()
         return
@@ -1388,7 +1396,8 @@ private fun shareCurrent(context: Context, state: TrackingState, format: ReportF
         state.chainageMeters, state.traveledDistanceMeters, state.points,
         startChainage = state.startChainage,
         junctions = state.junctions,
-        roadSegments = state.roadSegments
+        roadSegments = state.roadSegments,
+        selection = selection
     ), format)
 }
 
@@ -1783,7 +1792,17 @@ private fun HistoryDetailScreen(
 
     if (renameOpen) RenameTripDialog(trip, { renameOpen = false }) { onRename(trip.id, it); renameOpen = false }
     if (deleteOpen) DeleteTripDialog(trip, { deleteOpen = false }) { onDelete(trip.id); deleteOpen = false }
-    if (exportOpen) ExportDialog(trip, points, tripConfig, junctions, segments, onDismiss = { exportOpen = false })
+    if (exportOpen) ExportDialog(
+        points, tripConfig, segments,
+        onExport = { sel, fmt ->
+            TripReportExporter.share(context, TripReport(
+                trip.startedAt, trip.durationMillis, trip.netDistanceMeters, trip.traveledDistanceMeters,
+                points, tripDisplayName(trip), tripConfig, junctions,
+                roadSegments = segments, selection = sel
+            ), fmt)
+        },
+        onDismiss = { exportOpen = false }
+    )
 
     editJunction?.let { j ->
         JunctionEditDialog(
@@ -1805,19 +1824,18 @@ private fun HistoryDetailScreen(
 
 @Composable
 private fun ExportDialog(
-    trip: TripEntity,
     points: List<TrackPoint>,
     config: StartChainageConfig,
-    junctions: List<JunctionPoint>,
     segments: List<RoadSegment>,
+    initialFormat: ReportFormat = ReportFormat.PNG,
+    onExport: (ExportSelection, ReportFormat) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val context = LocalContext.current
     val maxRoute = points.maxOfOrNull { it.chainageMeters.toInt() } ?: 0
     var startText by remember { mutableStateOf(chainageInput(config.displayMeters(0.0))) }
     var endText by remember { mutableStateOf(chainageInput(config.displayMeters(maxRoute.toDouble()))) }
     var interval by remember { mutableIntStateOf(1_000) }
-    var format by remember { mutableStateOf(ReportFormat.PNG) }
+    var format by remember { mutableStateOf(initialFormat) }
     val startDisplay = smartChainage(startText).coerceAtLeast(0)
     val endDisplay = smartChainage(endText).coerceAtLeast(0)
     val rawStart = if (config.direction == ChainageDirection.LT) startDisplay - config.meters else config.meters - startDisplay
@@ -1857,12 +1875,7 @@ private fun ExportDialog(
         },
         confirmButton = {
             TextButton(onClick = {
-                TripReportExporter.share(context, TripReport(
-                    trip.startedAt, trip.durationMillis, trip.netDistanceMeters, trip.traveledDistanceMeters,
-                    points, tripDisplayName(trip), config, junctions,
-                    roadSegments = segments,
-                    selection = ExportSelection(routeStart, routeEnd, interval)
-                ), format)
+                onExport(ExportSelection(routeStart, routeEnd, interval), format)
                 onDismiss()
             }, enabled = points.size > 1) { Text("Export") }
         },
