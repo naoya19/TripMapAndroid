@@ -18,17 +18,6 @@ object TrackingBus {
         modify { it.copy(junctions = it.junctions + withId) }
     }
 
-    /** เพิ่มจุดทางแยก โดยข้ามจุดที่ใกล้กับจุดที่มีอยู่แล้วมาก (กันซ้ำเวลาผู้ใช้กดซิงก์ OSM หลายครั้ง) */
-    fun addJunctions(newJunctions: List<JunctionPoint>) {
-        if (newJunctions.isEmpty()) return
-        modify { current ->
-            val toAdd = newJunctions
-                .filter { c -> current.junctions.none { haversineMeters(it.latitude, it.longitude, c.latitude, c.longitude) < 15.0 } }
-                .map { if (it.id == 0L) it.copy(id = System.nanoTime()) else it }
-            if (toAdd.isEmpty()) current else current.copy(junctions = current.junctions + toAdd)
-        }
-    }
-
     fun removeJunction(id: Long) = modify { it.copy(junctions = it.junctions.filterNot { j -> j.id == id }) }
 
     /** แก้คุณสมบัติจุดทางแยก — ใช้ตอนอยู่ในโหมดวาด (ยังไม่ได้หยุดทริป) */

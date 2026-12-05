@@ -40,7 +40,6 @@ import com.patipan.tripmap.data.TripWithPoints
 import com.patipan.tripmap.share.*
 import com.patipan.tripmap.tracking.*
 import com.patipan.tripmap.update.UpdateChecker
-import com.patipan.tripmap.share.JunctionFileImport
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Intent
@@ -87,7 +86,7 @@ fun TripMapRoot(
     if (selectedTrip != null) {
         HistoryDetailScreen(
             selectedTrip!!, viewModel::closeTrip, viewModel::renameTrip, viewModel::deleteTrip,
-            viewModel::deleteJunction, viewModel::addJunction, viewModel::addJunctions,
+            viewModel::deleteJunction, viewModel::addJunction,
             viewModel::updateJunction, viewModel::saveSegment, viewModel::deleteSegment,
             onSaveTripFile
         )
@@ -135,8 +134,6 @@ private fun TripScreen(
     var layersOpen by remember { mutableStateOf(false) }
     var editJunction by remember { mutableStateOf<JunctionPoint?>(null) }
     var editSegment by remember { mutableStateOf<RoadSegment?>(null) }
-    var segmentDraft by remember { mutableStateOf<SegmentDraft?>(null) }
-    var drawTool by remember { mutableStateOf(DrawTool.BRANCH) }
     var branchDraft by remember { mutableStateOf<List<LatLng>>(emptyList()) }
     var layerState by remember { mutableStateOf(MapLayerState()) }
 
@@ -154,19 +151,12 @@ private fun TripScreen(
     val elapsed = state.startedAt?.let { (now - it).coerceAtLeast(0) } ?: 0L
     val active = activeConfig(state, configuredStart)
     val maxRoute = state.points.maxOfOrNull { it.chainageMeters } ?: 0.0
-    val draft = segmentDraft
-    val draftVisible = draft != null && layerState.drawMode && layerState.showSegments
-
-    var shownDraft by remember { mutableStateOf<SegmentDraft?>(null) }
-    LaunchedEffect(draft) { if (draft != null) shownDraft = draft }
-
-    // Back ทีละชั้น: แผงชั้นข้อมูล → แผงเพิ่มเติม → ยกเลิกช่วงที่กำลังเลือก → ออกจากโหมดวาด
-    BackHandler(enabled = layersOpen || panelOpen || branchDraft.isNotEmpty() || segmentDraft != null || layerState.drawMode) {
+    // Back ทีละชั้น: แผงชั้นข้อมูล → แผงเพิ่มเติม → ล้างเส้นที่กำลังวาด → ออกจากโหมดวาด
+    BackHandler(enabled = layersOpen || panelOpen || branchDraft.isNotEmpty() || layerState.drawMode) {
         when {
             layersOpen -> layersOpen = false
             panelOpen -> panelOpen = false
             branchDraft.isNotEmpty() -> branchDraft = emptyList()
-            segmentDraft != null -> { segmentDraft = null; shownDraft = null }
             else -> layerState = layerState.copy(drawMode = false)
         }
     }
@@ -180,29 +170,20 @@ private fun TripScreen(
             locationGranted = locationGranted,
             config = active,
             drawMode = layerState.drawMode,
-            branchTool = layerState.drawMode && drawTool == DrawTool.BRANCH,
+            branchTool = layerState.drawMode,
             bottomInset = when {
                 layersOpen -> 430.dp
                 panelOpen -> 336.dp
-                layerState.drawMode && drawTool == DrawTool.BRANCH -> 150.dp
-                draftVisible -> 184.dp
+                layerState.drawMode -> 110.dp
                 else -> 112.dp
             },
             layerState = layerState,
-            draft = draft,
             branchDraft = branchDraft,
-            onMapTap = { latLng ->
-                if (drawTool == DrawTool.BRANCH) branchDraft = branchDraft + latLng
-                else if (state.points.size > 1) {
-                    val c = nearestChainageMeters(state.points, latLng.latitude, latLng.longitude)
-                    segmentDraft = segmentDraft?.next(c, maxRoute) ?: SegmentDraft(c)
-                }
-            },
+            onMapTap = { latLng -> branchDraft = branchDraft + latLng },
             onJunctionTap = { editJunction = it },
             onAddJunction = TrackingBus::addJunction,
             onRemoveJunction = TrackingBus::removeJunction,
-            onSegmentTap = { seg -> editSegment = seg },
-            onUndo = { segmentDraft = segmentDraft?.undo() }
+            onSegmentTap = { seg -> editSegment = seg }
         )
 
         Column(
@@ -219,7 +200,7 @@ private fun TripScreen(
                 HudIconButton(
                     if (layerState.drawMode) Icons.Default.Edit else Icons.Default.Map,
                     "สลับโหมดวาด/ดู"
-                ) { layerState = layerState.copy(drawMode = !layerState.drawMode); segmentDraft = null; shownDraft = null; branchDraft = emptyList() }
+                ) { layerState = layerState.copy(drawMode = !layerState.drawMode); branchDraft = emptyList() }
                 HudIconButton(Icons.Default.Layers, "ชั้นข้อมูล") { layersOpen = true; panelOpen = false }
                 HudIconButton(Icons.Default.Settings, "ตั้งค่าจุดเริ่มและเสียง", badge = pendingUpdate != null) { settingsOpen = true }
                 HudIconButton(Icons.Default.Info, "ตรวจสอบ Maps API") { diagnosticsOpen = true }
@@ -234,8 +215,6 @@ private fun TripScreen(
 
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
             if (layerState.drawMode) DrawToolBar(
-                tool = drawTool,
-                onTool = { drawTool = it; branchDraft = emptyList(); segmentDraft = null; shownDraft = null },
                 branchCount = branchDraft.size,
                 onUndo = { branchDraft = branchDraft.dropLast(1) },
                 onClear = { branchDraft = emptyList() },
@@ -245,27 +224,6 @@ private fun TripScreen(
                     }
                 }
             )
-            if (layerState.drawMode && drawTool == DrawTool.SEGMENT) draft?.takeIf { it.end != null }?.let { d ->
-                DraftActionsBar(
-                    draft = d, config = active,
-                    onCancel = { segmentDraft = null; shownDraft = null },
-                    onContinue = {
-                        val e = d.end!!
-                        editSegment = RoadSegment(
-                            startChainageMeters = minOf(d.start, e).toInt(),
-                            endChainageMeters = maxOf(d.start, e).toInt()
-                        )
-                    }
-                )
-            }
-            AnimatedVisibility(visible = shownDraft != null && draft?.end == null && layerState.drawMode && drawTool == DrawTool.SEGMENT && layerState.showSegments) {
-                shownDraft?.let { sd ->
-                    DraftInfoBar(
-                        draft = sd, config = active,
-                        onCancel = { segmentDraft = null; shownDraft = null }
-                    )
-                }
-            }
             AnimatedVisibility(visible = layersOpen) {
                 LayersPanel(
                     layerState = layerState,
@@ -359,14 +317,14 @@ private fun LayersPanel(
                 }
                 IconButton(onClose) { Icon(Icons.Default.Close, "ปิด") }
             }
-            LayerRow("✋ โหมดวาด", "วาดทางแยก / กำหนดช่วงถนน", layerState.drawMode) { onToggle(layerState.copy(drawMode = it)) }
+            LayerRow("✋ โหมดวาด", "วาดทางแยกตามแนวถนน", layerState.drawMode) { onToggle(layerState.copy(drawMode = it)) }
             LayerRow("🛣 เส้นกึ่งกลางถนน", "ROUTE_CENTERLINE", layerState.showCenterline) { onToggle(layerState.copy(showCenterline = it)) }
             LayerRow("🔶 จุดทางแยก", "JUNCTION", layerState.showJunctions) { onToggle(layerState.copy(showJunctions = it)) }
             LayerRow("📏 ป้ายระยะ กม.", "CHAINAGE_TEXT", layerState.showChainage) { onToggle(layerState.copy(showChainage = it)) }
             LayerRow("📝 หมายเหตุสำรวจ", "SURVEY_NOTE", layerState.showNotes) { onToggle(layerState.copy(showNotes = it)) }
             LayerRow("📊 ช่วงของถนน ($segmentCount)", "ROAD_SEG_xx", layerState.showSegments) { onToggle(layerState.copy(showSegments = it)) }
             Text(
-                if (layerState.drawMode) "โหมดวาด: เลือกเครื่องมือที่แถบด้านล่าง (วาดทางแยก / ช่วงถนน)"
+                if (layerState.drawMode) "โหมดวาด: แตะถนนหลักตรงปากแยก แล้วแตะตามแนวถนนที่แยกออกไป"
                 else "โมดดู: แตะจุดทางแยกเพื่อดูหรือแก้ไข",
                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary
             )
@@ -388,116 +346,30 @@ private fun LayerRow(title: String, sub: String, on: Boolean, onChange: (Boolean
 }
 
 // ════════════════════════════════════════════════════════════
-//  การลากกำหนดช่วง (ใช้ร่วมกันทั้งหน้าเดินทางและหน้าประวัติ)
+//  แถบวาดทางแยก (ใช้ร่วมกันทั้งหน้าเดินทางและหน้าประวัติ)
 // ════════════════════════════════════════════════════════════
 
-data class SegmentDraft(val start: Double, val end: Double? = null) {
-    fun next(chainage: Double, maxRoute: Double) =
-        if (end == null) copy(end = chainage.coerceIn(0.0, maxRoute))
-        else SegmentDraft(chainage.coerceIn(0.0, maxRoute))
-    fun undo() = if (end != null) SegmentDraft(start) else null
-}
-
-/** เครื่องมือในโหมดวาด: ทางแยก (ลากตามแนวถนนที่แยกออกไป) หรือช่วงถนน (กำหนดค่าเลน/ไหล่ทาง) */
-enum class DrawTool { BRANCH, SEGMENT }
-
-/** แถบเดียวของโหมดวาด: สลับเครื่องมือ + ปุ่มของทางแยกที่กำลังวาด (ย้อน/ล้าง/บันทึก) */
+/** แถบล่างของโหมดวาด: ย้อน/ล้าง/บันทึก ของทางแยกที่กำลังวาด — ชิดขอบล่างให้แผนที่กว้างที่สุด */
 @Composable
 private fun DrawToolBar(
-    tool: DrawTool,
-    onTool: (DrawTool) -> Unit,
     branchCount: Int,
     onUndo: () -> Unit,
     onClear: () -> Unit,
     onSave: () -> Unit
 ) {
     Surface(
-        Modifier.fillMaxWidth().padding(horizontal = 10.dp),
-        shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 8.dp
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 8.dp
     ) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                FilterChip(tool == DrawTool.BRANCH, { onTool(DrawTool.BRANCH) }, label = { Text("วาดทางแยก") }, modifier = Modifier.weight(1f))
-                FilterChip(tool == DrawTool.SEGMENT, { onTool(DrawTool.SEGMENT) }, label = { Text("ช่วงถนน") }, modifier = Modifier.weight(1f))
-            }
-            if (tool == DrawTool.BRANCH) {
-                // คำแนะนำบรรทัดเดียวเฉพาะตอนยังไม่เริ่มวาด — หลังจากนั้นปุ่ม "บันทึก (n จุด)" บอกสถานะเอง
-                if (branchCount == 0) Text("แตะถนนหลักตรงปากแยก แล้วแตะต่อไปตามถนนที่แยกออกไป", style = MaterialTheme.typography.labelSmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onUndo, Modifier.weight(1f).height(44.dp), enabled = branchCount > 0, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("ย้อนจุด") }
-                    OutlinedButton(onClear, Modifier.weight(1f).height(44.dp), enabled = branchCount > 0, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("ล้าง") }
-                    Button(onSave, Modifier.weight(1.8f).height(44.dp), enabled = branchCount >= 2, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                        Text(if (branchCount >= 2) "บันทึก ($branchCount จุด)" else "บันทึกทางแยก")
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DraftInfoBar(
-    draft: SegmentDraft,
-    config: StartChainageConfig,
-    onCancel: () -> Unit,
-    compact: Boolean = false
-) {
-    val hasEnd = draft.end != null
-    val lo = minOf(draft.start, draft.end ?: draft.start)
-    val hi = maxOf(draft.start, draft.end ?: draft.start)
-    Surface(
-        if (compact) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().padding(horizontal = 10.dp),
-        shape = RoundedCornerShape(12.dp),
-        color = Color(0xFFE8963D),
-        shadowElevation = 4.dp
-    ) {
-        Row(
-            Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    if (!hasEnd) "กำหนดจุดเริ่ม: ${chainageLabel(config.displayMeters(draft.start), config.direction)}"
-                    else "${chainageLabel(config.displayMeters(lo), config.direction)} – ${chainageLabel(config.displayMeters(hi), config.direction)}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Color.White,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    if (!hasEnd) "แตะแผนที่อีกจุดเพื่อกำหนดจุดจบของช่วง"
-                    else "กด “กำหนดค่าถนน” ด้านล่างเพื่อกรอกคุณสมบัติถนน",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.92f)
-                )
-            }
-            TextButton(onCancel) { Text("ยกเลิก", color = Color.White) }
-        }
-    }
-}
-
-@Composable
-private fun DraftActionsBar(
-    draft: SegmentDraft,
-    config: StartChainageConfig,
-    onCancel: () -> Unit,
-    onContinue: () -> Unit
-) {
-    val lo = minOf(draft.start, draft.end ?: draft.start).toInt()
-    val hi = maxOf(draft.start, draft.end ?: draft.start).toInt()
-    Surface(
-        Modifier.fillMaxWidth().padding(horizontal = 10.dp),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 8.dp
-    ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                "ช่วงใหม่ · ${chainageLabel(config.displayMeters(lo.toDouble()), config.direction)} – ${chainageLabel(config.displayMeters(hi.toDouble()), config.direction)} · ${hi - lo} ม.",
-                style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold
-            )
+            // คำแนะนำบรรทัดเดียวเฉพาะตอนยังไม่เริ่มวาด — หลังจากนั้นปุ่ม "บันทึก (n จุด)" บอกสถานะเอง
+            if (branchCount == 0) Text("แตะถนนหลักตรงปากแยก แล้วแตะต่อไปตามถนนที่แยกออกไป", style = MaterialTheme.typography.labelSmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onCancel, Modifier.weight(1f)) { Text("ยกเลิก") }
-                Button(onContinue, Modifier.weight(1.4f)) { Text("กำหนดค่าถนน") }
+                OutlinedButton(onUndo, Modifier.weight(1f).height(44.dp), enabled = branchCount > 0, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("ย้อนจุด") }
+                OutlinedButton(onClear, Modifier.weight(1f).height(44.dp), enabled = branchCount > 0, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("ล้าง") }
+                Button(onSave, Modifier.weight(1.8f).height(44.dp), enabled = branchCount >= 2, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Text(if (branchCount >= 2) "บันทึก ($branchCount จุด)" else "บันทึกทางแยก")
+                }
             }
         }
     }
@@ -1152,14 +1024,12 @@ private fun RealtimeMap(
     branchTool: Boolean = false,
     bottomInset: Dp = 12.dp,
     layerState: MapLayerState = MapLayerState(),
-    draft: SegmentDraft? = null,
     branchDraft: List<LatLng> = emptyList(),
     onMapTap: (LatLng) -> Unit = {},
     onJunctionTap: (JunctionPoint) -> Unit = {},
     onAddJunction: (JunctionPoint) -> Unit = {},
     onRemoveJunction: (Long) -> Unit = {},
-    onSegmentTap: (RoadSegment) -> Unit = {},
-    onUndo: () -> Unit = {}
+    onSegmentTap: (RoadSegment) -> Unit = {}
 ) {
     val polylinePoints = remember(points) { decimatePoints(points) }
     val coordinates = remember(polylinePoints) { polylinePoints.map { LatLng(it.latitude, it.longitude) } }
@@ -1186,13 +1056,6 @@ private fun RealtimeMap(
             val coords = decimatePoints(slice).map { p -> LatLng(p.latitude, p.longitude) }
             seg to coords
         }
-    }
-
-    val draftLo = draft?.let { minOf(it.start, it.end ?: it.start) } ?: 0.0
-    val draftHi = draft?.let { maxOf(it.start, it.end ?: it.start) } ?: 0.0
-    val draftCoords = remember(points, draftLo, draftHi) {
-        if (draft == null) emptyList()
-        else decimatePoints(sliceByChainage(points, draftLo, draftHi)).map { LatLng(it.latitude, it.longitude) }
     }
 
     LaunchedEffect(mapLoaded, points.size, follow) {
@@ -1234,21 +1097,6 @@ private fun RealtimeMap(
             }
             if (branchDraft.size >= 2) Polyline(points = branchDraft, color = Color(0xFFF2A03D), width = 14f, zIndex = 30f, geodesic = true)
             branchDraft.forEach { Circle(center = it, radius = 1.5, fillColor = Color(0xFFF2A03D), strokeColor = Color.White, strokeWidth = 3f, zIndex = 31f) }
-            if (draft != null && draftCoords.size > 1) {
-                Polyline(points = draftCoords, color = Color(0xFFF2A03D), width = 18f, zIndex = 30f, geodesic = true)
-            }
-            if (draft != null && draft.end != null) {
-                listOf(draft.start, draft.end!!).forEach { c ->
-                    pointAtChainage(points, c)?.let { p ->
-                        Marker(
-                            state = remember(p) { MarkerState(LatLng(p.latitude, p.longitude)) },
-                            title = chainageLabel(config.displayMeters(c), config.direction),
-                            icon = BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_ORANGE),
-                            zIndex = 31f
-                        )
-                    }
-                }
-            }
 
             markers.forEachIndexed { index, marker ->
                 val labelText = chainageLabel(marker.displayMeters, config.direction)
@@ -1592,7 +1440,6 @@ private fun HistoryDetailScreen(
     onDelete: (Long) -> Unit,
     onDeleteJunction: (Long, Long) -> Unit,
     onAddJunction: (Long, JunctionPoint) -> Unit,
-    onAddJunctions: (Long, List<JunctionPoint>) -> Unit,
     onUpdateJunction: (Long, JunctionPoint) -> Unit,
     onSaveSegment: (Long, RoadSegment) -> Unit,
     onDeleteSegment: (Long, Long) -> Unit,
@@ -1609,48 +1456,27 @@ private fun HistoryDetailScreen(
     var renameOpen by remember(trip.id) { mutableStateOf(false) }
     var deleteOpen by remember(trip.id) { mutableStateOf(false) }
     var exportOpen by remember(trip.id) { mutableStateOf(false) }
-    var osmMessage by remember(trip.id) { mutableStateOf<String?>(null) }
     var editJunction by remember { mutableStateOf<JunctionPoint?>(null) }
     var editSegment by remember { mutableStateOf<RoadSegment?>(null) }
     var showSegments by remember { mutableStateOf(true) }
 
     var drawMode by remember(trip.id) { mutableStateOf(false) }
-    var drawTool by remember(trip.id) { mutableStateOf(DrawTool.BRANCH) }
     var branchDraft by remember(trip.id) { mutableStateOf<List<LatLng>>(emptyList()) }
-    var draft by remember { mutableStateOf<SegmentDraft?>(null) }
-    var shownDraft by remember { mutableStateOf<SegmentDraft?>(null) }
-    LaunchedEffect(draft) { if (draft != null) shownDraft = draft }
     BackHandler(enabled = drawMode) {
-        if (branchDraft.isNotEmpty()) branchDraft = emptyList()
-        else if (draft != null) { draft = null; shownDraft = null } else drawMode = false
+        if (branchDraft.isNotEmpty()) branchDraft = emptyList() else drawMode = false
     }
 
     val scope = rememberCoroutineScope()
-    val junctionFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            osmMessage = try {
-                val r = withContext(Dispatchers.IO) {
-                    val bytes = context.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
-                    val raws = JunctionFileImport.parseRaw(bytes, uri.lastPathSegment.orEmpty())
-                    JunctionFileImport.toJunctions(raws, points, junctions)
-                }
-                onAddJunctions(trip.id, r.junctions)
-                if (r.total == 0) "ไม่พบจุดในไฟล์"
-                else "นำเข้าทางแยก ${r.junctions.size} จุด จาก ${r.total} (ซ้ำ ${r.duplicates}, ไกลเส้นทางเกิน 150 ม. ${r.farFromRoute})"
-            } catch (e: Exception) { "นำเข้าไม่สำเร็จ: ${e.message}" }
-        }
-    }
 
     Scaffold(topBar = {
         TopAppBar(
             title = { Text(tripDisplayName(trip), maxLines = 1) },
             navigationIcon = { IconButton(onBack) { Icon(Icons.Default.ArrowBack, "ย้อนกลับ") } },
             actions = {
-                IconButton({ drawMode = !drawMode; draft = null; shownDraft = null; branchDraft = emptyList() }) {
+                IconButton({ drawMode = !drawMode; branchDraft = emptyList() }) {
                     Icon(
                         if (drawMode) Icons.Default.Edit else Icons.Default.Draw,
-                        if (drawMode) "ออกจากโหมดวาด" else "โหมดวาดช่วงถนน"
+                        if (drawMode) "ออกจากโหมดวาด" else "โหมดวาดทางแยก"
                     )
                 }
                 IconButton({ onSaveTripFile(trip.id, "${tripDisplayName(trip).replace(Regex("[^A-Za-z0-9._-]+"), "_").take(40)}.tripmap") }) { Icon(Icons.Default.Save, "บันทึกไฟล์ทริป") }
@@ -1663,24 +1489,15 @@ private fun HistoryDetailScreen(
             HistoryMap(
                 points, junctions, Modifier.weight(1f), tripConfig,
                 roadSegments = segments, showSegments = showSegments,
-                drawMode = drawMode, branchTool = drawMode && drawTool == DrawTool.BRANCH, draft = draft, branchDraft = branchDraft,
-                onMapTap = { latLng ->
-                    if (drawTool == DrawTool.BRANCH) branchDraft = branchDraft + latLng
-                    else if (points.size > 1) {
-                        val c = nearestChainageMeters(points, latLng.latitude, latLng.longitude)
-                        draft = draft?.next(c, maxRoute) ?: SegmentDraft(c)
-                    }
-                },
+                drawMode = drawMode, branchTool = drawMode, branchDraft = branchDraft,
+                onMapTap = { latLng -> branchDraft = branchDraft + latLng },
                 onAddJunction = { onAddJunction(trip.id, it) },
                 onDeleteJunction = { onDeleteJunction(trip.id, it) },
                 onJunctionTap = { editJunction = it },
-                onSegmentTap = { seg -> editSegment = seg },
-                onUndo = { draft = draft?.undo() }
+                onSegmentTap = { seg -> editSegment = seg }
             )
 
             if (drawMode) DrawToolBar(
-                tool = drawTool,
-                onTool = { drawTool = it; branchDraft = emptyList(); draft = null; shownDraft = null },
                 branchCount = branchDraft.size,
                 onUndo = { branchDraft = branchDraft.dropLast(1) },
                 onClear = { branchDraft = emptyList() },
@@ -1690,35 +1507,9 @@ private fun HistoryDetailScreen(
                     }
                 }
             )
-            AnimatedVisibility(visible = shownDraft != null && draft?.end == null && drawMode && drawTool == DrawTool.SEGMENT) {
-                shownDraft?.let { sd ->
-                    DraftInfoBar(
-                        draft = sd, config = tripConfig, compact = true,
-                        onCancel = { draft = null; shownDraft = null }
-                    )
-                }
-            }
-            if (drawMode && drawTool == DrawTool.SEGMENT) {
-                draft?.let { d ->
-                    if (d.end != null) {
-                        DraftActionsBar(
-                            draft = d, config = tripConfig,
-                            onCancel = { draft = null; shownDraft = null },
-                            onContinue = {
-                                val e = d.end!!
-                                editSegment = RoadSegment(
-                                    startChainageMeters = minOf(d.start, e).toInt(),
-                                    endChainageMeters = maxOf(d.start, e).toInt()
-                                )
-                                draft = null; shownDraft = null
-                            }
-                        )
-                    }
-                }
-            }
 
             // โหมดวาด: ซ่อนรายละเอียดทั้งหมด ให้แผนที่ใช้พื้นที่เต็ม เหลือแค่แถบปุ่มด้านล่าง
-            if (drawMode) Spacer(Modifier.navigationBarsPadding().height(8.dp))
+            if (drawMode) Spacer(Modifier.navigationBarsPadding())
             else Column(
                 Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState()).navigationBarsPadding().padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1737,8 +1528,7 @@ private fun HistoryDetailScreen(
                 }
                 if (segments.isEmpty()) {
                     Text(
-                        if (drawMode) "โหมดวาดเปิดอยู่ — แตะแผนที่ 2 ครั้งเพื่อกำหนดช่วงใหม่"
-                        else "ยังไม่มีข้อมูลช่วงถนน — กด ✏️ บนแถบบนเพื่อวาดบนแผนที่ หรือกดเพิ่มเพื่อกรอกค่าเ",
+                        "ยังไม่มีข้อมูลช่วงถนน — กดเพิ่มเพื่อกรอกช่วง กม. และค่าเลน/ไหล่ทาง",
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline
                     )
                 } else {
@@ -1778,10 +1568,6 @@ private fun HistoryDetailScreen(
                     Icon(Icons.Default.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("เพิ่มช่วงของถนน")
                 }
 
-                OutlinedButton(onClick = { junctionFilePicker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.FileUpload, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("นำเข้าทางแยกจากไฟล์ (KMZ/KML/CSV)")
-                }
-                osmMessage?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline) }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ShareButton({ exportOpen = true }, Icons.Default.FileUpload, "Export", Modifier.weight(1f), filled = true)
                     ShareButton({ onSaveTripFile(trip.id, "${tripDisplayName(trip).replace(Regex("[^A-Za-z0-9._-]+"), "_").take(40)}.tripmap") }, Icons.Default.Save, "Save ทริป", Modifier.weight(1f))
@@ -1976,14 +1762,12 @@ private fun HistoryMap(
     drawMode: Boolean = false,
     /** กำลังวาดทางแยก: ซ่อนแผงชิป/สไลด์ด้านล่างทั้งหมด ให้แผนที่ใช้พื้นที่เต็ม */
     branchTool: Boolean = false,
-    draft: SegmentDraft? = null,
     branchDraft: List<LatLng> = emptyList(),
     onMapTap: (LatLng) -> Unit = {},
     onAddJunction: (JunctionPoint) -> Unit = {},
     onDeleteJunction: (Long) -> Unit = {},
     onJunctionTap: (JunctionPoint) -> Unit = {},
-    onSegmentTap: (RoadSegment) -> Unit = {},
-    onUndo: () -> Unit = {}
+    onSegmentTap: (RoadSegment) -> Unit = {}
 ) {
     val coordinates = remember(points) { decimatePoints(points).map { LatLng(it.latitude, it.longitude) } }
     val camera = rememberCameraPositionState()
@@ -2006,13 +1790,6 @@ private fun HistoryMap(
             val coords = decimatePoints(slice).map { p -> LatLng(p.latitude, p.longitude) }
             seg to coords
         }
-    }
-
-    val draftLo = draft?.let { minOf(it.start, it.end ?: it.start) } ?: 0.0
-    val draftHi = draft?.let { maxOf(it.start, it.end ?: it.start) } ?: 0.0
-    val draftCoords = remember(points, draftLo, draftHi) {
-        if (draft == null) emptyList()
-        else decimatePoints(sliceByChainage(points, draftLo, draftHi)).map { LatLng(it.latitude, it.longitude) }
     }
 
     LaunchedEffect(mapLoaded, coordinates) {
@@ -2049,21 +1826,6 @@ private fun HistoryMap(
             }
             if (branchDraft.size >= 2) Polyline(points = branchDraft, color = Color(0xFFF2A03D), width = 14f, zIndex = 30f, geodesic = true)
             branchDraft.forEach { Circle(center = it, radius = 1.5, fillColor = Color(0xFFF2A03D), strokeColor = Color.White, strokeWidth = 3f, zIndex = 31f) }
-            if (draft != null && draftCoords.size > 1) {
-                Polyline(points = draftCoords, color = Color(0xFFF2A03D), width = 18f, zIndex = 30f, geodesic = true)
-            }
-            if (draft != null && draft.end != null) {
-                listOf(draft.start, draft.end!!).forEach { c ->
-                    pointAtChainage(points, c)?.let { p ->
-                        Marker(
-                            state = MarkerState(LatLng(p.latitude, p.longitude)),
-                            title = chainageLabel(config.displayMeters(c), config.direction),
-                            icon = BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_ORANGE),
-                            zIndex = 31f
-                        )
-                    }
-                }
-            }
             markers.forEach { marker ->
                 val labelText = chainageLabel(marker.displayMeters, config.direction)
                 Marker(

@@ -76,13 +76,6 @@ class TripViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun addJunctions(tripId: Long, junctions: List<JunctionPoint>) {
-        viewModelScope.launch {
-            if (junctions.isNotEmpty()) dao.insertJunctions(junctions.map { it.toEntity(tripId) })
-            refreshSelected(tripId)
-        }
-    }
-
     fun deleteJunction(tripId: Long, junctionId: Long) {
         viewModelScope.launch {
             dao.deleteJunction(junctionId)
