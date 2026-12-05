@@ -60,6 +60,13 @@ class TripViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun saveLabelShifts(id: Long, shifts: Map<Int, Double>) {
+        viewModelScope.launch {
+            dao.updateLabelShifts(id, encodeLabelShifts(shifts))
+            refreshSelected(id)
+        }
+    }
+
     fun deleteTrip(id: Long) {
         viewModelScope.launch {
             dao.deleteTrip(id)

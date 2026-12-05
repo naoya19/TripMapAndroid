@@ -30,7 +30,8 @@ data class TripReport(
     val junctions: List<JunctionPoint> = emptyList(),
     val roadSegments: List<RoadSegment> = emptyList(),
     val selection: ExportSelection = ExportSelection(),
-    val dxfOptions: DxfExporter.Options = DxfExporter.Options()
+    val dxfOptions: DxfExporter.Options = DxfExporter.Options(),
+    val labelShifts: Map<Int, Double> = emptyMap()
 )
 
 object TripReportExporter {
@@ -58,7 +59,8 @@ object TripReportExporter {
                 fileName = "$fileBase.dxf",
                 roadSegments = prepared.roadSegments,
                 options = prepared.dxfOptions,
-                intervalMeters = prepared.selection.intervalMeters
+                intervalMeters = prepared.selection.intervalMeters,
+                labelShifts = prepared.labelShifts
             ).file
         }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
@@ -126,7 +128,8 @@ object TripReportExporter {
         val maxChain = points.maxOfOrNull { it.chainageMeters.toInt() } ?: 0
         val pins = buildString {
             for (meters in report.selection.startRouteMeters..maxChain step report.selection.intervalMeters.coerceIn(100, 1_000)) {
-                val point = points.minByOrNull { abs(it.chainageMeters - meters) } ?: continue
+                val at = report.labelShifts[meters] ?: meters.toDouble()
+                val point = points.minByOrNull { abs(it.chainageMeters - at) } ?: continue
                 append("<Placemark><name>${escape(label(meters))}</name><description>Chainage ${escape(label(meters))}</description><Point><coordinates>${point.longitude},${point.latitude},0</coordinates></Point></Placemark>")
             }
         }

@@ -49,6 +49,7 @@ object TripArchive {
                     setProperty("durationMillis", trip.durationMillis.toString())
                     setProperty("startChainageMeters", trip.startChainageMeters.toString())
                     setProperty("chainageDirection", trip.chainageDirection)
+                    trip.labelShifts?.let { setProperty("labelShifts", it) }
                 }
                 zip.putNextEntry(ZipEntry("trip.properties"))
                 val metaBytes = ByteArrayOutputStream().also { baos ->
@@ -179,7 +180,8 @@ object TripArchive {
             traveledDistanceMeters = p.getProperty("traveledDistanceMeters").toDouble(),
             durationMillis = p.getProperty("durationMillis").toLong(),
             startChainageMeters = p.getProperty("startChainageMeters", "0").toInt(),
-            chainageDirection = p.getProperty("chainageDirection", "LT")
+            chainageDirection = p.getProperty("chainageDirection", "LT"),
+            labelShifts = p.getProperty("labelShifts")
         )
         return ImportedTrip(trip, points, junctions, segments)
     }

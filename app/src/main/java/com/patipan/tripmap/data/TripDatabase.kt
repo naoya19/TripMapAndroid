@@ -16,7 +16,9 @@ data class TripEntity(
     val traveledDistanceMeters: Double,
     val durationMillis: Long,
     val startChainageMeters: Int = 0,
-    val chainageDirection: String = "LT"
+    val chainageDirection: String = "LT",
+    /** ป้าย กม. ที่ลากย้ายเอง (ดู parseLabelShifts) */
+    val labelShifts: String? = null
 )
 
 @Entity(
@@ -164,6 +166,7 @@ interface TripDao {
     )
 
     @Query("UPDATE trips SET name = :name WHERE id = :id") suspend fun updateTripName(id: Long, name: String)
+    @Query("UPDATE trips SET labelShifts = :shifts WHERE id = :id") suspend fun updateLabelShifts(id: Long, shifts: String?)
     @Query("DELETE FROM trips WHERE id = :id") suspend fun deleteTrip(id: Long)
 
     // ── ช่วงของถนน (v1.5) ──
@@ -192,7 +195,7 @@ interface TripDao {
 
 @Database(
     entities = [TripEntity::class, TrackPointEntity::class, JunctionEntity::class, RoadSegmentEntity::class],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class TripDatabase : RoomDatabase() {
@@ -270,6 +273,12 @@ abstract class TripDatabase : RoomDatabase() {
         }
 
         /** v1.9 — เส้นทางแยกที่วาดเอง (nullable จึงไม่ต้องใส่ DEFAULT) */
+        /** v1.10 — ป้าย กม. ที่ลากย้าย (nullable) */
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE trips ADD COLUMN labelShifts TEXT")
+            }
+        }
         private val MIGRATION_6_7 = object : Migration(6, 7) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE junctions ADD COLUMN path TEXT")
@@ -279,7 +288,7 @@ abstract class TripDatabase : RoomDatabase() {
         fun create(context: Context): TripDatabase = Room.databaseBuilder(
             context.applicationContext, TripDatabase::class.java, "trip-map.db"
         ).addMigrations(
-            MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7
+            MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8
         ).build()
     }
 }

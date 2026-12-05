@@ -55,9 +55,10 @@ object DxfExporter {
         fileName: String,
         roadSegments: List<RoadSegment> = emptyList(),
         options: Options = Options(),
-        intervalMeters: Int = 100
+        intervalMeters: Int = 100,
+        labelShifts: Map<Int, Double> = emptyMap()
     ): Result {
-        val (writer, zoneLabel) = render(points, junctions, startChainage, roadSegments, options, intervalMeters)
+        val (writer, zoneLabel) = render(points, junctions, startChainage, roadSegments, options, intervalMeters, labelShifts)
         val outDir = File(context.cacheDir, "trip-reports").apply { mkdirs() }
         val outFile = File(outDir, fileName)
         writer.save(outFile)
@@ -71,7 +72,8 @@ object DxfExporter {
         startChainage: StartChainageConfig,
         roadSegments: List<RoadSegment> = emptyList(),
         options: Options = Options(),
-        intervalMeters: Int = 100
+        intervalMeters: Int = 100,
+        labelShifts: Map<Int, Double> = emptyMap()
     ): Pair<DxfWriter, String> {
         require(points.size >= 2) { "ต้องมีอย่างน้อย 2 จุดในเส้นทางถึงจะสร้าง DXF ได้" }
 
@@ -287,7 +289,8 @@ object DxfExporter {
             var d = minChain
             var labelIndex = 0
             while (d <= maxChain) {
-                val nearest = points.minByOrNull { abs(it.chainageMeters - d) }
+                val at = labelShifts[d.toInt()] ?: d
+                val nearest = points.minByOrNull { abs(it.chainageMeters - at) }
                 if (nearest != null) {
                     val p = project(nearest.latitude, nearest.longitude)
                     val (_, tangent) = RoadGeometry.nearestPointAndTangent(routeXy, p)

@@ -88,7 +88,7 @@ fun TripMapRoot(
             selectedTrip!!, viewModel::closeTrip, viewModel::renameTrip, viewModel::deleteTrip,
             viewModel::deleteJunction, viewModel::addJunction,
             viewModel::updateJunction, viewModel::saveSegment, viewModel::deleteSegment,
-            onSaveTripFile
+            onSaveTripFile, viewModel::saveLabelShifts
         )
         return
     }
@@ -1270,7 +1270,7 @@ private fun Stat(label: String, value: String, modifier: Modifier = Modifier, hu
 
 data class ChainageMarker(val routeMeters: Int, val displayMeters: Int, val point: TrackPoint)
 
-private fun chainageMarkers(points: List<TrackPoint>, interval: Int = 100, config: StartChainageConfig = StartChainageConfig(), selectedKm: Int? = null): List<ChainageMarker> {
+private fun chainageMarkers(points: List<TrackPoint>, interval: Int = 100, config: StartChainageConfig = StartChainageConfig(), selectedKm: Int? = null, shifts: Map<Int, Double> = emptyMap()): List<ChainageMarker> {
     if (points.isEmpty()) return emptyList()
     val forward = mutableListOf(points.first())
     var maximum = points.first().chainageMeters
@@ -1280,16 +1280,19 @@ private fun chainageMarkers(points: List<TrackPoint>, interval: Int = 100, confi
     var idx = 0
     for (meters in 0..end step interval) {
         if (selectedKm != null && meters / 1000 != selectedKm) continue
-        while (idx < forward.lastIndex && forward[idx].chainageMeters < meters) idx++
+        // ป้ายที่ลากย้าย: วางที่ระยะใหม่ แต่ข้อความยังเป็นของ กม. เดิม
+        val target = shifts[meters] ?: meters.toDouble()
+        if (target != meters.toDouble()) idx = forward.indexOfFirst { it.chainageMeters >= target }.let { if (it < 0) forward.lastIndex else it }
+        else { if (idx > 0 && forward[idx - 1].chainageMeters >= meters) idx = 0; while (idx < forward.lastIndex && forward[idx].chainageMeters < meters) idx++ }
         val b = forward[idx]
         val a = if (idx > 0) forward[idx - 1] else b
         // แทรกค่าระหว่างจุด GPS สองจุด ป้ายจะได้ตรงตำแหน่ง กม. จริง แม้สัญญาณขาดช่วงยาว
         val span = b.chainageMeters - a.chainageMeters
-        val t = if (span > 0.0) ((meters - a.chainageMeters) / span).coerceIn(0.0, 1.0) else 0.0
+        val t = if (span > 0.0) ((target - a.chainageMeters) / span).coerceIn(0.0, 1.0) else 0.0
         val at = b.copy(
             latitude = a.latitude + (b.latitude - a.latitude) * t,
             longitude = a.longitude + (b.longitude - a.longitude) * t,
-            chainageMeters = meters.toDouble()
+            chainageMeters = target
         )
         result += ChainageMarker(meters, config.displayMeters(meters.toDouble()), at)
     }
@@ -1441,10 +1444,12 @@ private fun HistoryDetailScreen(
     onUpdateJunction: (Long, JunctionPoint) -> Unit,
     onSaveSegment: (Long, RoadSegment) -> Unit,
     onDeleteSegment: (Long, Long) -> Unit,
-    onSaveTripFile: (Long, String) -> Unit
+    onSaveTripFile: (Long, String) -> Unit,
+    onSaveLabelShifts: (Long, Map<Int, Double>) -> Unit
 ) {
     val context = LocalContext.current
     val trip = data.trip
+    val labelShifts = remember(trip.labelShifts) { parseLabelShifts(trip.labelShifts) }
     val tripConfig = StartChainageConfig(trip.startChainageMeters, if (trip.chainageDirection == ChainageDirection.RT.name) ChainageDirection.RT else ChainageDirection.LT)
     val points = remember(data.points) { data.points.sortedBy { it.sequence }.map { TrackPoint(it.latitude, it.longitude, it.accuracyMeters, it.timestamp, it.chainageMeters) } }
     val junctions = remember(data.junctions) { data.junctions.map { it.toDomain() } }
@@ -1492,7 +1497,9 @@ private fun HistoryDetailScreen(
                 onAddJunction = { onAddJunction(trip.id, it) },
                 onDeleteJunction = { onDeleteJunction(trip.id, it) },
                 onJunctionTap = { editJunction = it },
-                onSegmentTap = { seg -> editSegment = seg }
+                onSegmentTap = { seg -> editSegment = seg },
+                labelShifts = labelShifts,
+                onShiftLabel = { key, to -> onSaveLabelShifts(trip.id, if (to == null) labelShifts - key else labelShifts + (key to to)) }
             )
 
             if (drawMode) DrawToolBar(
@@ -1582,7 +1589,7 @@ private fun HistoryDetailScreen(
             TripReportExporter.share(context, TripReport(
                 trip.startedAt, trip.durationMillis, trip.netDistanceMeters, trip.traveledDistanceMeters,
                 points, tripDisplayName(trip), tripConfig, junctions,
-                roadSegments = segments, selection = sel
+                roadSegments = segments, selection = sel, labelShifts = labelShifts
             ), fmt)
         },
         onDismiss = { exportOpen = false }
@@ -1765,7 +1772,10 @@ private fun HistoryMap(
     onAddJunction: (JunctionPoint) -> Unit = {},
     onDeleteJunction: (Long) -> Unit = {},
     onJunctionTap: (JunctionPoint) -> Unit = {},
-    onSegmentTap: (RoadSegment) -> Unit = {}
+    onSegmentTap: (RoadSegment) -> Unit = {},
+    labelShifts: Map<Int, Double> = emptyMap(),
+    /** ลากป้าย กม. (คีย์ = ระยะเดิม) ไปที่ระยะใหม่; null = คืนตำแหน่งเดิม */
+    onShiftLabel: (Int, Double?) -> Unit = { _, _ -> }
 ) {
     val coordinates = remember(points) { decimatePoints(points).map { LatLng(it.latitude, it.longitude) } }
     val camera = rememberCameraPositionState()
@@ -1777,7 +1787,7 @@ private fun HistoryMap(
     val maxChainage = remember(points) { points.maxOfOrNull { it.chainageMeters.toFloat() } ?: 0f }
     val interval = if (detailMode) 100 else 1_000
     val selectedKm = if (detailMode) previewMeters.toInt() / 1_000 else null
-    val markers = remember(points, interval, config, selectedKm) { chainageMarkers(points, interval, config, selectedKm) }
+    val markers = remember(points, interval, config, selectedKm, labelShifts) { chainageMarkers(points, interval, config, selectedKm, labelShifts) }
     val segmentLines = remember(points, roadSegments, showSegments) {
         if (!showSegments) return@remember emptyList()
         roadSegments.mapNotNull { seg ->
@@ -1826,11 +1836,22 @@ private fun HistoryMap(
             branchDraft.forEach { Circle(center = it, radius = 1.5, fillColor = Color(0xFFF2A03D), strokeColor = Color.White, strokeWidth = 3f, zIndex = 31f) }
             markers.forEach { marker ->
                 val labelText = chainageLabel(marker.displayMeters, config.direction)
+                val markerState = remember(marker.point) { MarkerState(LatLng(marker.point.latitude, marker.point.longitude)) }
+                // ปล่อยนิ้วแล้วค่อยดูดเข้าเส้นทาง (แตะค้างที่ป้ายแล้วลาก ใช้ได้เฉพาะโหมดวาด)
+                LaunchedEffect(markerState.dragState) {
+                    if (markerState.dragState == DragState.END) {
+                        onShiftLabel(marker.routeMeters, nearestChainageMeters(points, markerState.position.latitude, markerState.position.longitude))
+                    }
+                }
+                val moved = labelShifts.containsKey(marker.routeMeters)
                 Marker(
-                    state = remember(marker.point) { MarkerState(LatLng(marker.point.latitude, marker.point.longitude)) },
+                    state = markerState,
                     title = labelText,
+                    snippet = if (drawMode) (if (moved) "แตะที่ข้อความนี้เพื่อคืนตำแหน่งเดิม" else "แตะค้างที่ป้ายแล้วลากไปตามถนน") else null,
+                    draggable = drawMode,
                     icon = remember(labelText) { chainageIconCached(labelText, false) },
-                    anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f)
+                    anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f),
+                    onInfoWindowClick = { if (moved) onShiftLabel(marker.routeMeters, null) }
                 )
             }
             junctions.forEach { junction ->

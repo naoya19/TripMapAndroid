@@ -255,3 +255,13 @@ data class TrackingState(
     val startChainage: StartChainageConfig = StartChainageConfig(),
     val voiceMode: VoiceMode = VoiceMode.THAI
 )
+
+/** ตำแหน่งป้าย กม. ที่ผู้ใช้ลากย้าย: "6000:6040.5;7000:7038" ↔ {6000 → 6040.5} (คีย์ = ระยะตามเส้นทางเดิมของป้าย) */
+fun parseLabelShifts(text: String?): Map<Int, Double> =
+    text.orEmpty().split(';').mapNotNull {
+        val (k, v) = it.split(':').takeIf { p -> p.size == 2 } ?: return@mapNotNull null
+        (k.toIntOrNull() ?: return@mapNotNull null) to (v.toDoubleOrNull() ?: return@mapNotNull null)
+    }.toMap()
+
+fun encodeLabelShifts(shifts: Map<Int, Double>): String? =
+    shifts.entries.sortedBy { it.key }.joinToString(";") { "${it.key}:${"%.1f".format(java.util.Locale.US, it.value)}" }.ifEmpty { null }
