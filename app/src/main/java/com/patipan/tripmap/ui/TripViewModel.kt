@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.patipan.tripmap.TripMapApplication
+import com.patipan.tripmap.tracking.encodeLabelShifts
 import com.patipan.tripmap.data.JunctionEntity
 import com.patipan.tripmap.data.RoadSegmentEntity
 import com.patipan.tripmap.data.TripEntity
