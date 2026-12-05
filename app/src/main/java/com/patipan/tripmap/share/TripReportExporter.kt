@@ -40,16 +40,26 @@ object TripReportExporter {
         val prepared = prepareReport(report)
         val dir = File(context.cacheDir, "trip-reports").apply { mkdirs() }
         val safeBase = report.name.ifBlank { "trip-route" }.replace(Regex("[^A-Za-z0-9._-]+"), "_").take(40).ifBlank { "trip-route" }
+        // ใส่ช่วงที่เลือกในชื่อไฟล์ (เช่น _km1-6) ให้แต่ละช่วงเป็นไฟล์คนละชื่อ — กันโปรแกรมดู CAD เปิดไฟล์ชื่อเดิมที่ค้างแคชจากการส่งออกครั้งก่อน
+        val rangeTag = run {
+            val maxAll = report.points.maxOfOrNull { it.chainageMeters.toInt() } ?: 0
+            if (prepared.selection.startRouteMeters <= 0 && prepared.selection.endRouteMeters >= maxAll) ""
+            else {
+                fun km(route: Int) = report.startChainage.displayMeters(route.toDouble()).let { "${it / 1000}+${(it % 1000).toString().padStart(3, '0')}" }
+                "_km${km(prepared.selection.startRouteMeters)}-${km(prepared.selection.endRouteMeters)}".replace("+", "p")
+            }
+        }
+        val fileBase = safeBase + rangeTag
         val file = when (format) {
-            ReportFormat.PNG -> File(dir, "$safeBase.png").also { writePng(it, prepared) }
-            ReportFormat.PDF -> File(dir, "$safeBase.pdf").also { writePdf(it, prepared) }
-            ReportFormat.KMZ -> File(dir, "$safeBase.kmz").also { writeKmz(it, prepared) }
+            ReportFormat.PNG -> File(dir, "$fileBase.png").also { writePng(it, prepared) }
+            ReportFormat.PDF -> File(dir, "$fileBase.pdf").also { writePdf(it, prepared) }
+            ReportFormat.KMZ -> File(dir, "$fileBase.kmz").also { writeKmz(it, prepared) }
             ReportFormat.DXF -> DxfExporter.export(
                 context = context,
                 points = prepared.points,
                 junctions = prepared.junctions,
                 startChainage = prepared.startChainage,
-                fileName = "$safeBase.dxf",
+                fileName = "$fileBase.dxf",
                 roadSegments = prepared.roadSegments,
                 options = prepared.dxfOptions,
                 intervalMeters = prepared.selection.intervalMeters

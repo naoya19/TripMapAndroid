@@ -36,7 +36,7 @@ class ExportRangeTest {
         val dxf = DxfExporter.render(p.points, p.junctions, p.startChainage, p.roadSegments, p.dxfOptions, p.selection.intervalMeters).first.text()
         val lines = dxf.lines().map { it.trim() }
         val body = lines.drop(lines.indexOf("ENTITIES"))
-        val ys = body.windowed(2).filter { it[0] == "20" }.mapNotNull { it[1].toDoubleOrNull() }
+        val ys = body.windowed(2).filter { it[0] == "20" }.mapNotNull { it[1].toDoubleOrNull() }.filter { it != 0.0 } // หัว POLYLINE มี 0,0,0 เป็นค่าตายตัว ไม่ใช่เรขาคณิต
         val lo = y(1000.0) - 60; val hi = y(6000.0) + 60
         val out = ys.filter { it < lo || it > hi }
         assertTrue("outside range: ${out.size}/${ys.size} min=${ys.min() - y(1000.0)} max=${ys.max() - y(6000.0)}", out.isEmpty())
