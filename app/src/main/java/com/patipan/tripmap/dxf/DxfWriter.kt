@@ -87,5 +87,7 @@ class DxfWriter {
 
     fun writeEof() { code(0, "EOF") }
 
+    fun text(): String = sb.toString()
+
     fun save(file: File) { file.outputStream().use { it.write(sb.toString().toByteArray(java.nio.charset.Charset.forName("windows-874"))) } }
 }

@@ -57,6 +57,22 @@ object DxfExporter {
         options: Options = Options(),
         intervalMeters: Int = 100
     ): Result {
+        val (writer, zoneLabel) = render(points, junctions, startChainage, roadSegments, options, intervalMeters)
+        val outDir = File(context.cacheDir, "trip-reports").apply { mkdirs() }
+        val outFile = File(outDir, fileName)
+        writer.save(outFile)
+        return Result(outFile, zoneLabel)
+    }
+
+    /** สร้างเนื้อ DXF ในหน่วยความจำ (แยกจาก export เพื่อให้เทสต์ได้โดยไม่ต้องมี Context) */
+    internal fun render(
+        points: List<TrackPoint>,
+        junctions: List<JunctionPoint>,
+        startChainage: StartChainageConfig,
+        roadSegments: List<RoadSegment> = emptyList(),
+        options: Options = Options(),
+        intervalMeters: Int = 100
+    ): Pair<DxfWriter, String> {
         require(points.size >= 2) { "ต้องมีอย่างน้อย 2 จุดในเส้นทางถึงจะสร้าง DXF ได้" }
 
         val maxChain = points.maxOf { it.chainageMeters }
@@ -312,10 +328,7 @@ object DxfExporter {
         writer.endEntities()
         writer.writeEof()
 
-        val outDir = File(context.cacheDir, "trip-reports").apply { mkdirs() }
-        val outFile = File(outDir, fileName)
-        writer.save(outFile)
-        return Result(outFile, zone.label)
+        return writer to zone.label
     }
 
     /** แบ่งเส้นทางเป็นช่วงตามที่ผู้ใช้บันทึกไว้ — ช่วงก่อนแรกและหลังสุดที่ไม่มีข้อมูลถือว่าไม่มีช่วง */

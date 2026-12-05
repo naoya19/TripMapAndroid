@@ -73,7 +73,7 @@ object TripReportExporter {
         context.startActivity(Intent.createChooser(intent, "แชร์ทริป"))
     }
 
-    private fun prepareReport(report: TripReport): TripReport {
+    internal fun prepareReport(report: TripReport): TripReport {
         val max = report.points.maxOfOrNull { it.chainageMeters.toInt() } ?: 0
         val start = report.selection.startRouteMeters.coerceIn(0, max)
         val end = report.selection.endRouteMeters.coerceIn(start, max)
