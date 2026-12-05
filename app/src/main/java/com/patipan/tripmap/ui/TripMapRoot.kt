@@ -1832,8 +1832,11 @@ private fun ExportDialog(
     onDismiss: () -> Unit
 ) {
     val maxRoute = points.maxOfOrNull { it.chainageMeters.toInt() } ?: 0
-    var startText by remember { mutableStateOf(chainageInput(config.displayMeters(0.0))) }
-    var endText by remember { mutableStateOf(chainageInput(config.displayMeters(maxRoute.toDouble()))) }
+    // ค่าเริ่มต้น = ช่วงถนนที่ผู้ใช้กำหนดไว้ (ต้นสุด–ท้ายสุด) ถ้ายังไม่มีช่วงถนนก็ทั้งเส้นทาง
+    val segLo = segments.minOfOrNull { it.startChainageMeters }?.coerceIn(0, maxRoute)
+    val segHi = segments.maxOfOrNull { it.endChainageMeters }?.coerceIn(segLo ?: 0, maxRoute)
+    var startText by remember { mutableStateOf(chainageInput(config.displayMeters((segLo ?: 0).toDouble()))) }
+    var endText by remember { mutableStateOf(chainageInput(config.displayMeters((segHi ?: maxRoute).toDouble()))) }
     var interval by remember { mutableIntStateOf(1_000) }
     var format by remember { mutableStateOf(initialFormat) }
     val startDisplay = smartChainage(startText).coerceAtLeast(0)
@@ -1852,21 +1855,33 @@ private fun ExportDialog(
                     ChainageField(startText, { startText = it }, "เริ่ม เช่น 9+500", Modifier.weight(1f))
                     ChainageField(endText, { endText = it }, "ถึง เช่น 12+000", Modifier.weight(1f))
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (segLo != null && segHi != null) FilterChip(
+                        routeStart == segLo && routeEnd == segHi,
+                        { startText = chainageInput(config.displayMeters(segLo.toDouble())); endText = chainageInput(config.displayMeters(segHi.toDouble())) },
+                        label = { Text("ตามช่วงถนน", maxLines = 1) }
+                    )
+                    FilterChip(
+                        routeStart == 0 && routeEnd == maxRoute,
+                        { startText = chainageInput(config.displayMeters(0.0)); endText = chainageInput(config.displayMeters(maxRoute.toDouble())) },
+                        label = { Text("ทั้งเส้นทาง", maxLines = 1) }
+                    )
+                }
                 Text("ช่วงที่จะ Export: ${chainageLabel(config.displayMeters(routeStart.toDouble()), config.direction)} – ${chainageLabel(config.displayMeters(routeEnd.toDouble()), config.direction)}", style = MaterialTheme.typography.labelMedium)
                 if (segments.isNotEmpty()) {
                     Text("รวมช่วงถนน ${segments.size} ช่วงในไฟล์ DXF/KMZ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                 }
                 Text("ระยะป้าย/รายละเอียด", fontWeight = FontWeight.SemiBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(interval == 1_000, { interval = 1_000 }, label = { Text("ภาพรวม · ทุก 1 กม.") })
-                    FilterChip(interval == 100, { interval = 100 }, label = { Text("รายละเอียด · ทุก 100 ม.") })
+                    FilterChip(interval == 1_000, { interval = 1_000 }, label = { Text("ป้ายทุก 1 กม.", maxLines = 1) })
+                    FilterChip(interval == 100, { interval = 100 }, label = { Text("ป้ายทุก 100 ม.", maxLines = 1) })
                 }
                 Text("รูปแบบ", fontWeight = FontWeight.SemiBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     ReportFormat.entries.forEach { f ->
                         FilterChip(
                             selected = format == f, onClick = { format = f },
-                            label = { Text(f.name, maxLines = 1) },
+                            label = { Text(f.name, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelSmall) },
                             modifier = Modifier.weight(1f)
                         )
                     }
