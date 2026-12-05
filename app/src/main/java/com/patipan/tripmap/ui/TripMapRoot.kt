@@ -881,8 +881,6 @@ private fun ExtraPanel(state: TrackingState, context: Context) {
                 }
             }
             if (state.points.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ShareButton({ exportFormat = ReportFormat.PNG }, Icons.Default.Image, "รูป", Modifier.weight(1f))
-                ShareButton({ exportFormat = ReportFormat.PDF }, Icons.Default.PictureAsPdf, "PDF", Modifier.weight(1f))
                 ShareButton({ exportFormat = ReportFormat.KMZ }, Icons.Default.Place, "KMZ", Modifier.weight(1f))
                 ShareButton({ exportFormat = ReportFormat.DXF }, Icons.Default.Straighten, "DXF", Modifier.weight(1f))
             }
@@ -1613,7 +1611,7 @@ private fun ExportDialog(
     points: List<TrackPoint>,
     config: StartChainageConfig,
     segments: List<RoadSegment>,
-    initialFormat: ReportFormat = ReportFormat.PNG,
+    initialFormat: ReportFormat = ReportFormat.DXF,
     onExport: (ExportSelection, ReportFormat) -> Unit,
     onDismiss: () -> Unit
 ) {

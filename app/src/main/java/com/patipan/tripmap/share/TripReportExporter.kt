@@ -2,8 +2,6 @@ package com.patipan.tripmap.share
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.*
-import android.graphics.pdf.PdfDocument
 import androidx.core.content.FileProvider
 import com.patipan.tripmap.dxf.DxfExporter
 import com.patipan.tripmap.tracking.*
@@ -13,7 +11,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.math.*
 
-enum class ReportFormat { PNG, PDF, KMZ, DXF }
+enum class ReportFormat { KMZ, DXF }
 
 data class ExportSelection(
     val startRouteMeters: Int = 0,
@@ -51,8 +49,6 @@ object TripReportExporter {
         }
         val fileBase = safeBase + rangeTag
         val file = when (format) {
-            ReportFormat.PNG -> File(dir, "$fileBase.png").also { writePng(it, prepared) }
-            ReportFormat.PDF -> File(dir, "$fileBase.pdf").also { writePdf(it, prepared) }
             ReportFormat.KMZ -> File(dir, "$fileBase.kmz").also { writeKmz(it, prepared) }
             ReportFormat.DXF -> DxfExporter.export(
                 context = context,
@@ -67,8 +63,6 @@ object TripReportExporter {
         }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val mime = when (format) {
-            ReportFormat.PNG -> "image/png"
-            ReportFormat.PDF -> "application/pdf"
             ReportFormat.KMZ -> "application/vnd.google-earth.kmz"
             // Do NOT use image/vnd.dxf: Telegram/LINE can treat DXF as an image and convert it.
             ReportFormat.DXF -> "application/octet-stream"
@@ -122,24 +116,6 @@ object TripReportExporter {
         if (result.isEmpty() || abs(result.first().chainageMeters - start) > 0.01) result.add(0, interpolate(start))
         if (abs(result.last().chainageMeters - end) > 0.01) result.add(interpolate(end))
         return result.distinctBy { "%.3f".format(java.util.Locale.US, it.chainageMeters) }
-    }
-
-    private fun writePng(file: File, report: TripReport) {
-        val sections = reportSections(report)
-        val bitmap = Bitmap.createBitmap(1080, (360 + sections.size * 920).coerceAtMost(16_000), Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap); canvas.drawColor(Color.WHITE)
-        sections.forEachIndexed { index, section -> drawPage(canvas, report, section, if (index == 0) 0 else index * 920, 920, index == 0) }
-        FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 96, it) }
-        bitmap.recycle()
-    }
-
-    private fun writePdf(file: File, report: TripReport) {
-        val document = PdfDocument()
-        reportSections(report).forEachIndexed { index, section ->
-            val page = document.startPage(PdfDocument.PageInfo.Builder(1080, 1440, index + 1).create())
-            drawPage(page.canvas, report, section, 0, 1440, true); document.finishPage(page)
-        }
-        FileOutputStream(file).use(document::writeTo); document.close()
     }
 
     /** Google Earth KMZ: เส้นทาง + ป้าย กม. ตามช่วงที่เลือก + จุดทางแยกพร้อมคุณสมบัติถนน */
@@ -205,56 +181,6 @@ ${if (report.roadSegments.isNotEmpty()) "<Folder><name>ช่วงของถ�
 </Document></kml>"""
         ZipOutputStream(FileOutputStream(file)).use { zip ->
             zip.putNextEntry(ZipEntry("doc.kml")); zip.write(kml.toByteArray(Charsets.UTF_8)); zip.closeEntry()
-        }
-    }
-
-    private fun reportSections(report: TripReport): List<IntRange> {
-        val start = report.selection.startRouteMeters
-        val end = report.selection.endRouteMeters.coerceAtLeast(start + 1)
-        val step = report.selection.intervalMeters.coerceIn(100, 1_000)
-        return (start..end step step).map { it..min(end, it + step - 1) }
-    }
-
-    private fun drawPage(canvas: Canvas, report: TripReport, section: IntRange, yOffset: Int, height: Int, includeHeader: Boolean) {
-        canvas.save(); canvas.translate(0f, yOffset.toFloat())
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans", Typeface.NORMAL) }
-        fun drawText(value: String, x: Float, y: Float, size: Float, color: Int, bold: Boolean = false) {
-            paint.style = Paint.Style.FILL; paint.textSize = size; paint.color = color
-            paint.typeface = Typeface.create("sans", if (bold) Typeface.BOLD else Typeface.NORMAL)
-            canvas.drawText(value, x, y, paint)
-        }
-        drawText(report.name.ifBlank { "Trip Map — รายงานทริป" }, 64f, 72f, 42f, Color.rgb(44,44,43), true)
-        drawText("ช่วง ${chainage(report.startChainage.displayMeters(section.first.toDouble()).toDouble(), report.startChainage.direction.name)} – ${chainage(report.startChainage.displayMeters(section.last.toDouble()).toDouble(), report.startChainage.direction.name)}", 64f, 116f, 27f, Color.DKGRAY)
-        if (includeHeader) drawText("ระยะสุทธิ %.2f กม.   ระยะเคลื่อนที่รวม %.2f กม.".format(report.netDistanceMeters/1000, report.traveledDistanceMeters/1000), 64f, 154f, 24f, Color.DKGRAY)
-        val bounds = RectF(64f, 190f, 1016f, (height - 110).toFloat())
-        paint.color = Color.rgb(244,246,243); canvas.drawRoundRect(bounds, 20f, 20f, paint)
-        drawRoute(canvas, report.points.filter { it.chainageMeters.toInt() in section }, bounds, paint, report.startChainage, section, report.selection.intervalMeters)
-        drawText("ป้ายตามช่วงที่เลือก · สลับบน/ล่างพร้อมเส้นโยง", 64f, (height - 55).toFloat(), 22f, Color.GRAY)
-        canvas.restore()
-    }
-
-    private fun drawRoute(canvas: Canvas, points: List<TrackPoint>, box: RectF, paint: Paint, config: StartChainageConfig, section: IntRange, intervalMeters: Int) {
-        if (points.isEmpty()) return
-        val minLat = points.minOf { it.latitude }; val maxLat = points.maxOf { it.latitude }
-        val minLng = points.minOf { it.longitude }; val maxLng = points.maxOf { it.longitude }
-        val latRange = max(0.00001, maxLat-minLat); val lngRange = max(0.00001, maxLng-minLng)
-        fun xy(p: TrackPoint): PointF = PointF(
-            box.left + 70 + ((p.longitude-minLng)/lngRange*(box.width()-140)).toFloat(),
-            box.bottom - 70 - ((p.latitude-minLat)/latRange*(box.height()-140)).toFloat()
-        )
-        val path = Path(); points.forEachIndexed { i,p -> val q=xy(p); if(i==0) path.moveTo(q.x,q.y) else path.lineTo(q.x,q.y) }
-        paint.style=Paint.Style.STROKE; paint.strokeCap=Paint.Cap.ROUND; paint.strokeJoin=Paint.Join.ROUND; paint.strokeWidth=18f; paint.color=Color.WHITE; canvas.drawPath(path,paint)
-        paint.strokeWidth=11f; paint.color=Color.rgb(39,131,222); canvas.drawPath(path,paint)
-        val maxChain = points.maxOf { it.chainageMeters }.toInt()
-        for (m in section.first..min(maxChain, section.last) step intervalMeters.coerceIn(100, 1_000)) {
-            val point = points.minByOrNull { abs(it.chainageMeters-m) } ?: continue
-            val q=xy(point); paint.style=Paint.Style.FILL; paint.color=Color.WHITE; canvas.drawCircle(q.x,q.y,8f,paint)
-            paint.style=Paint.Style.STROKE; paint.strokeWidth=3f; paint.color=Color.rgb(39,131,222); canvas.drawCircle(q.x,q.y,8f,paint)
-            val top = ((m - section.first) / intervalMeters.coerceAtLeast(100)) % 2 == 0
-            val labelY = (q.y + if (top) -30f else 42f).coerceIn(box.top + 24f, box.bottom - 12f)
-            paint.style=Paint.Style.STROKE; paint.strokeWidth=2f; paint.color=Color.rgb(24,93,157); canvas.drawLine(q.x, q.y, q.x, labelY - 6f, paint)
-            paint.style=Paint.Style.FILL; paint.textSize=17f; paint.typeface=Typeface.DEFAULT_BOLD; paint.color=Color.rgb(24,93,157)
-            canvas.drawText(chainage(config.displayMeters(m.toDouble()).toDouble(), config.direction.name), q.x+12, labelY, paint)
         }
     }
 
