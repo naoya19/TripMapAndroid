@@ -49,7 +49,8 @@ object TripReportExporter {
                 "_km${km(prepared.selection.startRouteMeters)}-${km(prepared.selection.endRouteMeters)}".replace("+", "p")
             }
         }
-        val fileBase = safeBase + rangeTag
+        // ป้ายทุก 100 ม. ต้องคนละชื่อกับป้ายทุก 1 กม. ไม่งั้น Google Earth/CAD เปิดไฟล์เก่าที่ค้างแคช
+        val fileBase = safeBase + rangeTag + if (prepared.selection.intervalMeters < 1_000) "_${prepared.selection.intervalMeters}m" else ""
         val file = when (if (preview) ReportFormat.KMZ else format) {
             ReportFormat.KMZ -> File(dir, "$fileBase.kmz").also { writeKmz(it, prepared) }
             ReportFormat.DXF -> DxfExporter.export(
