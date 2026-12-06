@@ -35,7 +35,8 @@ data class TripReport(
 )
 
 object TripReportExporter {
-    fun share(context: Context, report: TripReport, format: ReportFormat) {
+    /** [preview] = เปิดไฟล์ KMZ ใน Google Earth ทันที (ไม่ผ่านหน้าต่างแชร์) */
+    fun share(context: Context, report: TripReport, format: ReportFormat, preview: Boolean = false) {
         val prepared = prepareReport(report)
         val dir = File(context.cacheDir, "trip-reports").apply { mkdirs() }
         val safeBase = report.name.ifBlank { "trip-route" }.replace(Regex("[^A-Za-z0-9._-]+"), "_").take(40).ifBlank { "trip-route" }
@@ -49,7 +50,7 @@ object TripReportExporter {
             }
         }
         val fileBase = safeBase + rangeTag
-        val file = when (format) {
+        val file = when (if (preview) ReportFormat.KMZ else format) {
             ReportFormat.KMZ -> File(dir, "$fileBase.kmz").also { writeKmz(it, prepared) }
             ReportFormat.DXF -> DxfExporter.export(
                 context = context,
@@ -64,10 +65,22 @@ object TripReportExporter {
             ).file
         }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        val mime = when (format) {
+        val mime = when (if (preview) ReportFormat.KMZ else format) {
             ReportFormat.KMZ -> "application/vnd.google-earth.kmz"
             // Do NOT use image/vnd.dxf: Telegram/LINE can treat DXF as an image and convert it.
             ReportFormat.DXF -> "application/octet-stream"
+        }
+        if (preview) {
+            val view = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mime)
+                clipData = android.content.ClipData.newRawUri("Trip Map file", uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            try { context.startActivity(Intent(view).setPackage("com.google.earth")) }
+            catch (_: android.content.ActivityNotFoundException) { // ยังไม่ได้ลง Google Earth → ให้เลือกแอปที่เปิด KMZ ได้
+                context.startActivity(Intent.createChooser(view, "เปิดด้วย"))
+            }
+            return
         }
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = mime

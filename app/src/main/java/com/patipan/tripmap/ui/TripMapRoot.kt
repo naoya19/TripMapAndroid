@@ -854,7 +854,7 @@ private fun ExtraPanel(state: TrackingState, context: Context) {
     exportFormat?.let { f ->
         ExportDialog(
             state.points, state.startChainage, state.roadSegments, initialFormat = f,
-            onExport = { sel, fmt -> shareCurrent(context, state, fmt, sel) },
+            onExport = { sel, fmt, preview -> shareCurrent(context, state, fmt, sel, preview) },
             onDismiss = { exportFormat = null }
         )
     }
@@ -1231,7 +1231,7 @@ private fun junctionLabel(junction: JunctionPoint): String {
     return "${junction.type.label()} ($sideLabel)"
 }
 
-private fun shareCurrent(context: Context, state: TrackingState, format: ReportFormat, selection: ExportSelection = ExportSelection()) {
+private fun shareCurrent(context: Context, state: TrackingState, format: ReportFormat, selection: ExportSelection = ExportSelection(), preview: Boolean = false) {
     if (format == ReportFormat.DXF && state.points.size < 2) {
         Toast.makeText(context, "ต้องเดินอย่างน้อย 2 จุดก่อน จึงจะ Export DXF ได้", Toast.LENGTH_LONG).show()
         return
@@ -1244,7 +1244,7 @@ private fun shareCurrent(context: Context, state: TrackingState, format: ReportF
         junctions = state.junctions,
         roadSegments = state.roadSegments,
         selection = selection
-    ), format)
+    ), format, preview)
 }
 
 @Composable
@@ -1585,12 +1585,12 @@ private fun HistoryDetailScreen(
     if (deleteOpen) DeleteTripDialog(trip, { deleteOpen = false }) { onDelete(trip.id); deleteOpen = false }
     if (exportOpen) ExportDialog(
         points, tripConfig, segments,
-        onExport = { sel, fmt ->
+        onExport = { sel, fmt, preview ->
             TripReportExporter.share(context, TripReport(
                 trip.startedAt, trip.durationMillis, trip.netDistanceMeters, trip.traveledDistanceMeters,
                 points, tripDisplayName(trip), tripConfig, junctions,
                 roadSegments = segments, selection = sel, labelShifts = labelShifts
-            ), fmt)
+            ), fmt, preview)
         },
         onDismiss = { exportOpen = false }
     )
@@ -1619,7 +1619,7 @@ private fun ExportDialog(
     config: StartChainageConfig,
     segments: List<RoadSegment>,
     initialFormat: ReportFormat = ReportFormat.DXF,
-    onExport: (ExportSelection, ReportFormat) -> Unit,
+    onExport: (ExportSelection, ReportFormat, Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     val maxRoute = points.maxOfOrNull { it.chainageMeters.toInt() } ?: 0
@@ -1681,11 +1681,19 @@ private fun ExportDialog(
         },
         confirmButton = {
             TextButton(onClick = {
-                onExport(ExportSelection(routeStart, routeEnd, interval), format)
+                onExport(ExportSelection(routeStart, routeEnd, interval), format, false)
                 onDismiss()
             }, enabled = points.size > 1) { Text("Export") }
         },
-        dismissButton = { TextButton(onDismiss) { Text("ยกเลิก") } }
+        dismissButton = {
+            Row {
+                TextButton(onClick = {
+                    onExport(ExportSelection(routeStart, routeEnd, interval), ReportFormat.KMZ, true)
+                    onDismiss()
+                }, enabled = points.size > 1) { Text("ดูใน Google Earth") }
+                TextButton(onDismiss) { Text("ยกเลิก") }
+            }
+        }
     )
 }
 
