@@ -12,7 +12,9 @@ class DxfWriter {
     private val layers = linkedMapOf<String, Pair<Int, String>>() // name -> (colorIndex, linetype)
 
     private fun code(code: Int, value: String) { sb.append(code).append('\n').append(value).append('\n') }
-    private fun code(code: Int, value: Double) { sb.append(code).append('\n').append(value).append('\n') }
+    private fun code(code: Int, value: Double) {
+        sb.append(code).append('\n').append(if (value.isFinite()) "%.6f".format(java.util.Locale.US, value) else "0.0").append('\n')
+    }
     private fun code(code: Int, value: Int) { sb.append(code).append('\n').append(value).append('\n') }
 
     fun defineLayer(name: String, colorIndex: Int, linetype: String = "CONTINUOUS") {
@@ -25,9 +27,8 @@ class DxfWriter {
         // และมักจะเปิดไม่ได้เลย (ต่างจาก viewer อื่นที่เดาโครงสร้างเอาเองได้) ในขณะที่ viewer ทั่วไปเปิดได้อยู่แล้ว
         code(9, "\$ACADVER"); code(1, "AC1009") // R12
         code(9, "\$DWGCODEPAGE"); code(3, "ANSI_874") // Windows Thai code page; avoids UTF-8 corruption in AutoCAD R12 DXF
-        code(9, "\$INSUNITS"); code(70, 6) // 6 = เมตร
-        code(9, "\$EXTMIN"); code(10, minX); code(20, minY)
-        code(9, "\$EXTMAX"); code(10, maxX); code(20, maxY)
+        code(9, "\$EXTMIN"); code(10, minX); code(20, minY); code(30, 0.0)
+        code(9, "\$EXTMAX"); code(10, maxX); code(20, maxY); code(30, 0.0)
         code(0, "ENDSEC")
     }
 
@@ -40,21 +41,25 @@ class DxfWriter {
     fun writeTables() {
         code(0, "SECTION"); code(2, "TABLES")
 
-        code(0, "TABLE"); code(2, "LTYPE"); code(70, 2)
+        code(0, "TABLE"); code(2, "LTYPE"); code(70, 4)
+        code(0, "LTYPE"); code(2, "BYBLOCK"); code(70, 0); code(3, ""); code(72, 65); code(73, 0); code(40, 0.0)
+        code(0, "LTYPE"); code(2, "BYLAYER"); code(70, 0); code(3, ""); code(72, 65); code(73, 0); code(40, 0.0)
         code(0, "LTYPE"); code(2, "CONTINUOUS"); code(70, 0); code(3, "Solid line"); code(72, 65); code(73, 0); code(40, 0.0)
         code(0, "LTYPE"); code(2, "DASHED"); code(70, 0); code(3, "Dashed line"); code(72, 65); code(73, 2); code(40, 1.5)
-        code(49, 1.0); code(74, 0); code(49, -0.5); code(74, 0)
+        code(49, 1.0); code(49, -0.5)
         code(0, "ENDTAB")
 
-        code(0, "TABLE"); code(2, "LAYER"); code(70, layers.size)
+        code(0, "TABLE"); code(2, "LAYER"); code(70, layers.size + 1)
+        code(0, "LAYER"); code(2, "0"); code(70, 0); code(62, 7); code(6, "CONTINUOUS")
         layers.forEach { (name, props) ->
             code(0, "LAYER"); code(2, name); code(70, 0); code(62, props.first); code(6, props.second)
         }
         code(0, "ENDTAB")
 
-        code(0, "TABLE"); code(2, "STYLE"); code(70, 1)
+        code(0, "TABLE"); code(2, "STYLE"); code(70, 2)
+        code(0, "STYLE"); code(2, "STANDARD"); code(70, 0); code(40, 0.0); code(41, 1.0); code(50, 0.0); code(71, 0); code(42, 2.5); code(3, "txt"); code(4, "")
         // ใช้ Tahoma เพราะมีตัวอักษรไทย — ป้องกันป้าย กม. ขึ้นเป็น ?? เหมือนฟอนต์ shx เริ่มต้น
-        code(0, "STYLE"); code(2, "THAI"); code(70, 0); code(40, 0.0); code(41, 1.0); code(50, 0.0); code(71, 0); code(42, 2.5); code(3, "Tahoma.ttf")
+        code(0, "STYLE"); code(2, "THAI"); code(70, 0); code(40, 0.0); code(41, 1.0); code(50, 0.0); code(71, 0); code(42, 2.5); code(3, "Tahoma.ttf"); code(4, "")
         code(0, "ENDTAB")
 
         code(0, "ENDSEC")
@@ -69,7 +74,7 @@ class DxfWriter {
         linetype?.let { code(6, it) }
         code(66, 1); code(10, 0.0); code(20, 0.0); code(30, 0.0); code(70, if (closed) 1 else 0)
         points.forEach { p ->
-            code(0, "VERTEX"); code(8, layer); code(10, p[0]); code(20, p[1]); code(30, 0.0)
+            code(0, "VERTEX"); code(8, layer); code(10, p[0]); code(20, p[1]); code(30, 0.0); code(70, 0)
         }
         code(0, "SEQEND"); code(8, layer)
     }
@@ -83,7 +88,7 @@ class DxfWriter {
     }
 
     /** ตัวอักษรนอก windows-874 (·, ≈, – ฯลฯ) จะกลายเป็น "?" ใน CAD — แทนด้วยตัวที่ใกล้เคียง */
-    private fun cad(t: String) = t.replace('·', '|').replace('≈', '~').replace('–', '-').replace('—', '-').replace('×', 'x')
+    private fun cad(t: String) = t.replace(Regex("[\\r\\n\\t]+"), " ").take(250).replace('·', '|').replace('≈', '~').replace('–', '-').replace('—', '-').replace('×', 'x')
 
     fun writeEof() { code(0, "EOF") }
 
