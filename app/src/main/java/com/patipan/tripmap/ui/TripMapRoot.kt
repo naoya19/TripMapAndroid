@@ -79,6 +79,8 @@ fun TripMapRoot(
     val trips by viewModel.trips.collectAsState()
     val selectedTrip by viewModel.selectedTrip.collectAsState()
     var tab by remember { mutableIntStateOf(0) }
+    var configuredStart by remember { mutableStateOf(StartChainageConfig()) }
+    var configuredVoice by remember { mutableStateOf(VoiceMode.THAI) }
     val appContext = LocalContext.current.applicationContext
     LaunchedEffect(Unit) { UpdateChecker.check(appContext) } // เงียบ ๆ ตอนเปิดแอป; ผิดพลาดก็ข้าม
 
@@ -98,15 +100,20 @@ fun TripMapRoot(
 
     Scaffold(
         bottomBar = {
-            NavigationBar {
-                NavigationBarItem(tab == 0, { tab = 0 }, { Icon(Icons.Default.Map, null) }, label = { Text("ทริป") })
-                NavigationBarItem(tab == 1, { tab = 1 }, { Icon(Icons.Default.History, null) }, label = { Text("ประวัติ") })
+            // แถบล่างแบบ Google Maps: [เริ่ม/หยุด] [ทริป] [ประวัติ]
+            PillBar {
+                if (!locationGranted) Pill("อนุญาต GPS", Icons.Default.LocationOn, Modifier.weight(1.25f), filled = true, onClick = requestPermissions)
+                else if (tracking.isTracking) Pill("หยุด", Icons.Default.Stop, Modifier.weight(1.1f), filled = true, danger = true, onClick = stopTrip)
+                else Pill("เริ่ม", Icons.Default.PlayArrow, Modifier.weight(1.1f), filled = true, onClick = { tab = 0; startTrip(configuredStart, configuredVoice) })
+                Pill("ทริป", Icons.Default.Map, Modifier.weight(1f), selected = tab == 0, onClick = { tab = 0 })
+                Pill("ประวัติ", Icons.Default.History, Modifier.weight(1f), selected = tab == 1, onClick = { tab = 1 })
             }
         }
     ) { padding ->
         if (tab == 0) TripScreen(
             Modifier.padding(padding), tracking, locationGranted,
-            requestPermissions, startTrip, stopTrip, notice, onClearNotice
+            configuredStart, { configuredStart = it }, configuredVoice, { configuredVoice = it },
+            notice, onClearNotice
         ) else HistoryScreen(
             Modifier.padding(padding), trips, viewModel::openTrip,
             viewModel::renameTrip, viewModel::deleteTrip, onImportTripFile, importMessage, clearImportMessage
@@ -123,9 +130,10 @@ private fun TripScreen(
     modifier: Modifier,
     state: TrackingState,
     locationGranted: Boolean,
-    requestPermissions: () -> Unit,
-    startTrip: (StartChainageConfig, VoiceMode) -> Unit,
-    stopTrip: () -> Unit,
+    configuredStart: StartChainageConfig,
+    onConfiguredStart: (StartChainageConfig) -> Unit,
+    configuredVoice: VoiceMode,
+    onConfiguredVoice: (VoiceMode) -> Unit,
     notice: String?,
     onClearNotice: () -> Unit
 ) {
@@ -140,8 +148,6 @@ private fun TripScreen(
     var branchDraft by remember { mutableStateOf<List<LatLng>>(emptyList()) }
     var layerState by remember { mutableStateOf(MapLayerState()) }
 
-    var configuredStart by remember { mutableStateOf(StartChainageConfig()) }
-    var configuredVoice by remember { mutableStateOf(VoiceMode.THAI) }
     var detailMode by remember { mutableStateOf(false) }
     var previewMeters by remember { mutableFloatStateOf(0f) }
     // ความสูงของแผงด้านล่างทั้งหมด — ปุ่มบนแผนที่ลอยอยู่เหนือแผงพอดี ไม่ชนขอบ ไม่ถูกบัง
@@ -247,22 +253,18 @@ private fun TripScreen(
                 )
             }
             MainBar(
-                isTracking = state.isTracking,
-                locationGranted = locationGranted,
                 panelOpen = panelOpen || layersOpen,
                 voiceLabel = voiceModeLabel(if (state.isTracking) state.voiceMode else configuredVoice),
                 voiceOn = (if (state.isTracking) state.voiceMode else configuredVoice) != VoiceMode.OFF,
                 onToggleVoice = {
                     val current = if (state.isTracking) state.voiceMode else configuredVoice
                     val next = if (current == VoiceMode.OFF) lastVoice else { lastVoice = current; VoiceMode.OFF }
-                    if (state.isTracking) TrackingBus.modify { it.copy(voiceMode = next) } else configuredVoice = next
+                    if (state.isTracking) TrackingBus.modify { it.copy(voiceMode = next) } else onConfiguredVoice(next)
                 },
                 onTogglePanel = {
                     panelOpen = !panelOpen; layersOpen = false
                     if (!panelOpen) { editJunction = null; editSegment = null }
                 },
-                onRequestPermissions = requestPermissions,
-                onStartStop = { if (state.isTracking) stopTrip() else startTrip(configuredStart, configuredVoice) }
             )
         }
     }
@@ -286,7 +288,7 @@ private fun TripScreen(
     }
 
     if (settingsOpen) ChainageSettingsDialog(configuredStart, configuredVoice, { settingsOpen = false }) { start, voice ->
-        configuredStart = start; configuredVoice = voice; settingsOpen = false
+        onConfiguredStart(start); onConfiguredVoice(voice); settingsOpen = false
     }
     if (diagnosticsOpen) MapsDiagnosticsDialog(context) { diagnosticsOpen = false }
 }
@@ -330,7 +332,7 @@ private fun LayersPanel(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("ชั้นข้อมูล", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                    Text("ชั้นที่เปิดจะถูกเขียนเป็น layer แยกใน DXF", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                    Text("ชั้นที่เปิดจะถูกเขียนเป็น layer แยกใน DXF", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 IconButton(onClose) { Icon(Icons.Default.Close, "ปิด") }
             }
@@ -356,7 +358,7 @@ private fun LayerRow(title: String, sub: String, on: Boolean, onChange: (Boolean
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+        Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.width(8.dp))
         Switch(on, onChange)
     }
@@ -694,7 +696,7 @@ private fun JunctionEditDialog(
                         }
                     }
                 } else {
-                    Text("4 แยก จะตั้งแขนแยกทั้งสองด้านให้อัตโนมัติ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                    Text("4 แยก จะตั้งแขนแยกทั้งสองด้านให้อัตโนมัติ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
 
                 Divider()
@@ -704,7 +706,7 @@ private fun JunctionEditDialog(
                         Text("วัดค่าถนนเฉพาะจุดนี้", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                         Text(
                             if (override) "ใช้ค่าที่กรอกเอง" else "ใช้ค่าจากช่วงถนน: ${eff.summary()}",
-                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Switch(override, { override = it })
@@ -810,7 +812,7 @@ private fun HudChainage(label: String, sub: String, tracking: Boolean, modifier:
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
                 Text(label, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, maxLines = 1)
+                Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
         }
     }
@@ -828,15 +830,11 @@ private fun HudIconButton(icon: ImageVector, description: String, badge: Boolean
 
 @Composable
 private fun MainBar(
-    isTracking: Boolean,
-    locationGranted: Boolean,
     panelOpen: Boolean,
     voiceLabel: String,
     voiceOn: Boolean,
     onToggleVoice: () -> Unit,
-    onTogglePanel: () -> Unit,
-    onRequestPermissions: () -> Unit,
-    onStartStop: () -> Unit
+    onTogglePanel: () -> Unit
 ) {
     Surface(shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 10.dp) {
         Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -852,20 +850,6 @@ private fun MainBar(
                 }
                 Spacer(Modifier.weight(1f))
                 Text(if (panelOpen) "ซ่อน" else "เครื่องมือ", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable { onTogglePanel() }.padding(4.dp))
-            }
-            if (!locationGranted) {
-                Button(onRequestPermissions, Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(14.dp)) { Text("อนุญาตตำแหน่ง GPS") }
-            } else {
-                Button(
-                    onClick = onStartStop,
-                    modifier = Modifier.fillMaxWidth().height(52.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = if (isTracking) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error) else ButtonDefaults.buttonColors()
-                ) {
-                    Icon(if (isTracking) Icons.Default.Stop else Icons.Default.PlayArrow, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (isTracking) "หยุดและบันทึกทริป" else "เริ่มทริป")
-                }
             }
         }
     }
@@ -885,7 +869,7 @@ private fun DetailControls(
             FilterChip(detailMode, { onDetailMode(true) }, label = { Text("รายละเอียด · 100 ม.") })
         }
         if (drawMode) Text("โหมดวาด — ใช้แถบปุ่มด้านล่าง", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-        else Text("แตะค้างเพื่อเพิ่มทางแยก · แตะจุดเพื่อแก้ไข", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+        else Text("แตะค้างเพื่อเพิ่มทางแยก · แตะจุดเพื่อแก้ไข", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (detailMode) {
             Text("เลือกช่วง กม. ${(previewMeters / 1000).toInt()}", style = MaterialTheme.typography.labelSmall)
             Slider(previewMeters, onPreview, valueRange = 0f..maxChainage.coerceAtLeast(1f), enabled = sliderEnabled)
@@ -1038,6 +1022,35 @@ private fun MapsDiagnosticsDialog(context: Context, onDismiss: () -> Unit) {
         },
         confirmButton = { TextButton(onDismiss) { Text("ปิด") } }
     )
+}
+
+/** แถบปุ่มทรงแคปซูลด้านล่าง (แบบ Google Maps) */
+@Composable
+private fun PillBar(content: @Composable RowScope.() -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 8.dp) {
+        Row(
+            Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = content
+        )
+    }
+}
+
+@Composable
+private fun Pill(label: String, icon: ImageVector, modifier: Modifier = Modifier, filled: Boolean = false, danger: Boolean = false, selected: Boolean = false, onClick: () -> Unit) {
+    val container = when {
+        danger -> MaterialTheme.colorScheme.error
+        filled -> Color(0xFF34788A)
+        selected -> Color(0xFFBDE9F7)
+        else -> Color(0xFFDDF4FC)
+    }
+    val onContainer = if (filled || danger) Color.White else Color(0xFF1F4A57)
+    Surface(modifier.height(48.dp).clickable(onClick = onClick), shape = RoundedCornerShape(50), color = container) {
+        Row(Modifier.padding(horizontal = 10.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, Modifier.size(20.dp), tint = onContainer)
+            Spacer(Modifier.width(6.dp))
+            Text(label, color = onContainer, fontWeight = if (selected || filled) FontWeight.Bold else FontWeight.Medium, maxLines = 1, style = MaterialTheme.typography.labelLarge)
+        }
+    }
 }
 
 @Composable
@@ -1282,7 +1295,7 @@ private fun AddJunctionDialog(suggested: JunctionSide?, onDismiss: () -> Unit, o
                         JunctionSide.LEFT -> "แนะนำ: ด้านซ้าย (ดูจากตำแหน่งที่แตะ)"
                         JunctionSide.RIGHT -> "แนะนำ: ด้านขวา (ดูจากตำแหน่งที่แตะ)"
                         else -> "ด้านซ้าย/ขวาเทียบทิศทางเดินทาง"
-                    }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline
+                    }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text("3 แยก", style = MaterialTheme.typography.labelMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1331,7 +1344,7 @@ private fun Stat(label: String, value: String, modifier: Modifier = Modifier, hu
     if (hud) {
         HudSurface(modifier) {
             Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
-                Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, maxLines = 1)
+                Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                 Text(value, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall, maxLines = 1)
             }
         }
@@ -1608,7 +1621,7 @@ private fun HistoryDetailScreen(
             // โหมดวาด: ซ่อนรายละเอียดทั้งหมด ให้แผนที่ใช้พื้นที่เต็ม เหลือแค่แถบปุ่มด้านล่าง
             if (drawMode) Spacer(Modifier.navigationBarsPadding())
             else Column(
-                Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState()).navigationBarsPadding().padding(16.dp),
+                Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(SimpleDateFormat("d MMMM yyyy, HH:mm", Locale("th", "TH")).format(Date(trip.startedAt)), fontWeight = FontWeight.SemiBold)
@@ -1626,7 +1639,7 @@ private fun HistoryDetailScreen(
                 if (segments.isEmpty()) {
                     Text(
                         "ยังไม่มีข้อมูลช่วงถนน — กดเพิ่มเพื่อกรอกช่วง กม. และค่าเลน/ไหล่ทาง",
-                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
                     segments.forEach { seg ->
@@ -1644,7 +1657,7 @@ private fun HistoryDetailScreen(
                                         "${chainageLabel(tripConfig.displayMeters(seg.startChainageMeters.toDouble()))} – ${chainageLabel(tripConfig.displayMeters(seg.endChainageMeters.toDouble()))} · ${seg.lengthMeters} ม.",
                                         style = MaterialTheme.typography.labelSmall
                                     )
-                                    Text(seg.attributes().summary(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, maxLines = 1)
+                                    Text(seg.attributes().summary(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                                 }
                                 IconButton({ onDeleteSegment(trip.id, seg.id) }) {
                                     Icon(Icons.Default.Delete, "ลบช่วง", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
@@ -1653,21 +1666,18 @@ private fun HistoryDetailScreen(
                         }
                     }
                 }
-                OutlinedButton(
-                    onClick = {
-                        editSegment = RoadSegment(
-                            startChainageMeters = 0,
-                            endChainageMeters = (points.maxOfOrNull { it.chainageMeters } ?: 0.0).toInt()
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Default.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("เพิ่มช่วงของถนน")
+            }
+            // แถบล่างคงที่: เพิ่มช่วง · Export · Save (ซ่อนในโหมดวาด เพราะมีแถบวาดแทน)
+            if (!drawMode) PillBar {
+                Pill("เพิ่มช่วง", Icons.Default.Add, Modifier.weight(1f)) {
+                    editSegment = RoadSegment(
+                        startChainageMeters = 0,
+                        endChainageMeters = (points.maxOfOrNull { it.chainageMeters } ?: 0.0).toInt()
+                    )
                 }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ShareButton({ exportOpen = true }, Icons.Default.FileUpload, "Export", Modifier.weight(1f), filled = true)
-                    ShareButton({ onSaveTripFile(trip.id, "${tripDisplayName(trip).replace(Regex("[^A-Za-z0-9._-]+"), "_").take(40)}.tripmap") }, Icons.Default.Save, "Save ทริป", Modifier.weight(1f))
+                Pill("Export", Icons.Default.FileUpload, Modifier.weight(1f), filled = true) { exportOpen = true }
+                Pill("Save", Icons.Default.Save, Modifier.weight(1f)) {
+                    onSaveTripFile(trip.id, "${tripDisplayName(trip).replace(Regex("[^A-Za-z0-9._-]+"), "_").take(40)}.tripmap")
                 }
             }
         }
