@@ -20,7 +20,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.Dp
@@ -142,6 +144,9 @@ private fun TripScreen(
     var configuredVoice by remember { mutableStateOf(VoiceMode.THAI) }
     var detailMode by remember { mutableStateOf(false) }
     var previewMeters by remember { mutableFloatStateOf(0f) }
+    // ความสูงของแผงด้านล่างทั้งหมด — ปุ่มบนแผนที่ลอยอยู่เหนือแผงพอดี ไม่ชนขอบ ไม่ถูกบัง
+    var bottomStack by remember { mutableStateOf(0.dp) }
+    val density = LocalDensity.current
     var lastVoice by remember { mutableStateOf(VoiceMode.THAI) } // โหมดที่จะกลับไปเมื่อเปิดเสียงอีกครั้ง
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
@@ -177,6 +182,7 @@ private fun TripScreen(
             drawMode = layerState.drawMode,
             branchTool = layerState.drawMode,
             layerState = layerState,
+            bottomInset = bottomStack,
             detailMode = detailMode, previewMeters = previewMeters,
             branchDraft = branchDraft,
             onMapTap = { latLng -> branchDraft = branchDraft + latLng },
@@ -213,7 +219,7 @@ private fun TripScreen(
             }
         }
 
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().onGloballyPositioned { bottomStack = with(density) { it.size.height.toDp() } }) {
             if (layerState.drawMode) DrawToolBar(
                 branchCount = branchDraft.size,
                 onUndo = { branchDraft = branchDraft.dropLast(1) },
@@ -1066,6 +1072,7 @@ private fun RealtimeMap(
     /** กำลังวาดทางแยก: ซ่อนแผงชิป/สไลด์ด้านล่างทั้งหมด ให้แผนที่ใช้พื้นที่เต็ม */
     branchTool: Boolean = false,
     layerState: MapLayerState = MapLayerState(),
+    bottomInset: Dp = 12.dp,
     detailMode: Boolean = false,
     previewMeters: Float = 0f,
     branchDraft: List<LatLng> = emptyList(),
@@ -1081,6 +1088,9 @@ private fun RealtimeMap(
     var mapLoaded by remember { mutableStateOf(false) }
     var follow by remember { mutableStateOf(true) }
     var headingUp by remember { mutableStateOf(true) }
+    // ปุ่มรีเซ็ต: ซ่อนเส้นน้ำเงินที่ผ่านมา (ข้อมูลทริปยังอยู่ครบสำหรับบันทึก/export); เริ่มทริปใหม่ → รีเซ็ตเอง
+    var trailFrom by remember(points.firstOrNull()?.timestamp) { mutableIntStateOf(0) }
+    val trailCoordinates = remember(points, trailFrom) { decimatePoints(points.drop(trailFrom.coerceAtMost(points.size))).map { LatLng(it.latitude, it.longitude) } }
     var savedBearing by remember { mutableStateOf<Float?>(null) }
     var heading by remember { mutableFloatStateOf(0f) }
     val scope = rememberCoroutineScope()
@@ -1125,8 +1135,8 @@ private fun RealtimeMap(
             onMapClick = { latLng -> if (drawMode) onMapTap(latLng) else follow = false },
             onMapLongClick = { latLng -> pendingJunctionLatLng = latLng }
         ) {
-            if (coordinates.size > 1) {
-                Polyline(points = coordinates, color = if (layerState.showCenterline) Color(0xFF2783DE) else Color(0xFF9AA7B5), width = 12f, zIndex = 10f, geodesic = true)
+            if (trailCoordinates.size > 1) {
+                Polyline(points = trailCoordinates, color = if (layerState.showCenterline) Color(0xFF2783DE) else Color(0xFF9AA7B5), width = 12f, zIndex = 10f, geodesic = true)
             }
             segmentLines.forEach { (seg, coords) ->
                 Polyline(points = coords, color = aciColor(seg.colorIndex), width = 18f, zIndex = 12f, geodesic = true)
@@ -1183,36 +1193,45 @@ private fun RealtimeMap(
             }
         }
 
-        // ปุ่มลอยอยู่ขอบขวากลางจอ — ไม่ถูกแผงด้านล่างบัง ไม่ว่าแผงจะสูงแค่ไหน
+        // ปุ่มลอยมุมขวาล่าง เหนือแผงด้านล่างพอดี (bottomInset วัดจากความสูงจริง) ขนาดเท่ากันทั้ง 3 ปุ่ม
         val northUp = camera.position.bearing.let { it < 1f || it > 359f }
-        Column(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        fun recenter() {
+            follow = true
+            val last = coordinates.lastOrNull()
+            if (last != null) {
+                scope.launch { camera.animate(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder().target(last).zoom(18f).bearing(trackBearing).tilt(0f).build()), 400) }
+            } else if (locationGranted) {
+                @android.annotation.SuppressLint("MissingPermission")
+                fun goToDevice() = com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(context).lastLocation.addOnSuccessListener { loc ->
+                    loc?.let { scope.launch { camera.animate(CameraUpdateFactory.newLatLngZoom(LatLng(it.latitude, it.longitude), 18f), 400) } }
+                }
+                goToDevice()
+            }
+        }
+        Column(Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = bottomInset + 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             // เข็มทิศ: แตะ = หันทิศเหนือขึ้นบน (ปุ่มเปลี่ยนเป็นตัว N), แตะ N = กลับมุมมองเดิม (เหมือน Google Maps)
-            SmallFloatingActionButton(
+            FloatingActionButton(
                 onClick = {
                     val newBearing = if (northUp) { headingUp = true; savedBearing ?: heading }
                     else { savedBearing = camera.position.bearing; headingUp = false; 0f }
                     scope.launch { camera.animate(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(camera.position).bearing(newBearing).build()), 300) }
                 },
+                modifier = Modifier.size(48.dp),
                 containerColor = Color.White
             ) {
                 if (northUp) Text("N", fontWeight = FontWeight.Bold, color = Color(0xFFD32F2F), style = MaterialTheme.typography.titleMedium)
                 else Icon(Icons.Default.Explore, "เข็มทิศ", Modifier.rotate(-camera.position.bearing), tint = Color(0xFFD32F2F))
             }
+            // รีเซ็ต: เส้นน้ำเงินหาย แล้วกลับมาที่ตำแหน่งปัจจุบัน
+            FloatingActionButton(
+                onClick = { trailFrom = points.size; recenter() },
+                modifier = Modifier.size(48.dp),
+                containerColor = Color.White
+            ) { Icon(Icons.Default.Replay, "รีเซ็ตเส้นและกลับตำแหน่งปัจจุบัน", tint = Color(0xFF2783DE)) }
             // กลับตำแหน่งปัจจุบัน: ไอคอนทึบ = กำลังตามอยู่, โปร่ง = เลื่อนแผนที่ออกมาแล้ว
             FloatingActionButton(
-                onClick = {
-                    follow = true
-                    val last = coordinates.lastOrNull()
-                    if (last != null) {
-                        scope.launch { camera.animate(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder().target(last).zoom(18f).bearing(trackBearing).tilt(0f).build()), 400) }
-                    } else if (locationGranted) {
-                        @android.annotation.SuppressLint("MissingPermission")
-                        fun goToDevice() = com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(context).lastLocation.addOnSuccessListener { loc ->
-                            loc?.let { scope.launch { camera.animate(CameraUpdateFactory.newLatLngZoom(LatLng(it.latitude, it.longitude), 18f), 400) } }
-                        }
-                        goToDevice()
-                    }
-                },
+                onClick = { recenter() },
+                modifier = Modifier.size(48.dp),
                 containerColor = Color.White
             ) { Icon(if (follow) Icons.Default.MyLocation else Icons.Default.LocationSearching, "กลับตำแหน่งปัจจุบัน", tint = Color(0xFF2783DE)) }
         }
