@@ -265,3 +265,15 @@ fun parseLabelShifts(text: String?): Map<Int, Double> =
 
 fun encodeLabelShifts(shifts: Map<Int, Double>): String? =
     shifts.entries.sortedBy { it.key }.joinToString(";") { "${it.key}:${"%.1f".format(java.util.Locale.US, it.value)}" }.ifEmpty { null }
+
+
+/** ทิศการเดินทาง (องศา 0–360 จากทิศเหนือ) ดูจากจุดล่าสุดย้อนไปจุดที่ห่าง ≥ [minMeters]; null ถ้ายังขยับไม่พอ */
+fun headingOf(points: List<TrackPoint>, minMeters: Double = 6.0): Float? {
+    val last = points.lastOrNull() ?: return null
+    val from = points.asReversed().drop(1).firstOrNull { haversineMeters(it.latitude, it.longitude, last.latitude, last.longitude) >= minMeters } ?: return null
+    val p1 = Math.toRadians(from.latitude); val p2 = Math.toRadians(last.latitude)
+    val dl = Math.toRadians(last.longitude - from.longitude)
+    val y = Math.sin(dl) * Math.cos(p2)
+    val x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl)
+    return ((Math.toDegrees(Math.atan2(y, x)) + 360.0) % 360.0).toFloat()
+}

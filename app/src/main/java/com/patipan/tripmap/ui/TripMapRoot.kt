@@ -44,6 +44,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.ui.draw.rotate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -139,6 +140,7 @@ private fun TripScreen(
 
     var configuredStart by remember { mutableStateOf(StartChainageConfig()) }
     var configuredVoice by remember { mutableStateOf(VoiceMode.THAI) }
+    var lastVoice by remember { mutableStateOf(VoiceMode.THAI) } // โหมดที่จะกลับไปเมื่อเปิดเสียงอีกครั้ง
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     LaunchedEffect(state.isTracking) {
@@ -240,6 +242,12 @@ private fun TripScreen(
                 locationGranted = locationGranted,
                 panelOpen = panelOpen || layersOpen,
                 voiceLabel = voiceModeLabel(if (state.isTracking) state.voiceMode else configuredVoice),
+                voiceOn = (if (state.isTracking) state.voiceMode else configuredVoice) != VoiceMode.OFF,
+                onToggleVoice = {
+                    val current = if (state.isTracking) state.voiceMode else configuredVoice
+                    val next = if (current == VoiceMode.OFF) lastVoice else { lastVoice = current; VoiceMode.OFF }
+                    if (state.isTracking) TrackingBus.modify { it.copy(voiceMode = next) } else configuredVoice = next
+                },
                 onTogglePanel = {
                     panelOpen = !panelOpen; layersOpen = false
                     if (!panelOpen) { editJunction = null; editSegment = null }
@@ -815,6 +823,8 @@ private fun MainBar(
     locationGranted: Boolean,
     panelOpen: Boolean,
     voiceLabel: String,
+    voiceOn: Boolean,
+    onToggleVoice: () -> Unit,
     onTogglePanel: () -> Unit,
     onRequestPermissions: () -> Unit,
     onStartStop: () -> Unit
@@ -822,13 +832,17 @@ private fun MainBar(
     Surface(shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 10.dp) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(Modifier.fillMaxWidth().clickable { onTogglePanel() }, contentAlignment = Alignment.Center) {
-                Box(Modifier.size(width = 36.dp, height = 4.dp).background(Color(0xFFBDBDB8), RoundedCornerShape(50)))
+                Icon(if (panelOpen) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp, if (panelOpen) "ซ่อนเครื่องมือ" else "แสดงเครื่องมือ", modifier = Modifier.size(32.dp), tint = Color(0xFFF2A03D))
             }
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { onTogglePanel() }) {
-                Icon(if (panelOpen) Icons.Default.ExpandLess else Icons.Default.ExpandMore, if (panelOpen) "ซ่อนเครื่องมือ" else "แสดงเครื่องมือ", modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.outline)
-                Spacer(Modifier.width(6.dp))
-                Text(voiceLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
-                Text(if (panelOpen) "ซ่อน" else "เครื่องมือ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                // แตะที่ป้ายเสียงเพื่อเปิด/ปิดเสียง
+                Row(Modifier.clickable { onToggleVoice() }.padding(vertical = 4.dp, horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(if (voiceOn) Icons.Default.VolumeUp else Icons.Default.VolumeOff, if (voiceOn) "ปิดเสียง" else "เปิดเสียง", modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(6.dp))
+                    Text(voiceLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                }
+                Spacer(Modifier.weight(1f))
+                Text(if (panelOpen) "ซ่อน" else "เครื่องมือ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.clickable { onTogglePanel() }.padding(4.dp))
             }
             if (!locationGranted) {
                 Button(onRequestPermissions, Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(14.dp)) { Text("อนุญาตตำแหน่ง GPS") }
@@ -1034,6 +1048,10 @@ private fun RealtimeMap(
     val camera = rememberCameraPositionState { position = CameraPosition.fromLatLngZoom(LatLng(13.7563, 100.5018), 11f) }
     var mapLoaded by remember { mutableStateOf(false) }
     var follow by remember { mutableStateOf(true) }
+    var headingUp by remember { mutableStateOf(true) }
+    var savedBearing by remember { mutableStateOf<Float?>(null) }
+    var heading by remember { mutableFloatStateOf(0f) }
+    val scope = rememberCoroutineScope()
     var detailMode by remember { mutableStateOf(false) }
     var previewMeters by remember(points) { mutableFloatStateOf(points.maxOfOrNull { it.chainageMeters.toFloat() } ?: 0f) }
     var pendingJunctionLatLng by remember { mutableStateOf<LatLng?>(null) }
@@ -1056,9 +1074,12 @@ private fun RealtimeMap(
         }
     }
 
-    LaunchedEffect(mapLoaded, points.size, follow) {
+    LaunchedEffect(points.size) { headingOf(points)?.let { heading = it } }
+    // ติดตามแบบ Google Maps: หมุนแผนที่ตามทิศที่วิ่ง (headingUp) หรือหันเหนือขึ้นบน (กดเข็มทิศ)
+    val trackBearing = if (headingUp && !drawMode) heading else 0f
+    LaunchedEffect(mapLoaded, points.size, follow, trackBearing) {
         if (mapLoaded && follow && coordinates.isNotEmpty()) {
-            camera.animate(CameraUpdateFactory.newLatLngZoom(coordinates.last(), 18f), 500)
+            camera.animate(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder().target(coordinates.last()).zoom(18f).bearing(trackBearing).tilt(0f).build()), 500)
         }
     }
 
@@ -1122,7 +1143,9 @@ private fun RealtimeMap(
                 Marker(
                     state = remember(it) { MarkerState(it) },
                     title = "ตำแหน่ง Real-time",
-                    icon = BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_AZURE),
+                    icon = remember { arrowIcon() },
+                    flat = true, rotation = heading,
+                    anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f),
                     zIndex = 20f
                 )
             }
@@ -1133,6 +1156,17 @@ private fun RealtimeMap(
             modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = bottomInset),
             containerColor = Color.White
         ) { Icon(Icons.Default.MyLocation, "ติดตามตำแหน่ง") }
+        // เข็มทิศ: แตะ = หันทิศเหนือขึ้นบน, แตะอีกครั้ง = กลับมุมมองเดิม (เหมือน Google Maps)
+        SmallFloatingActionButton(
+            onClick = {
+                val b = camera.position.bearing
+                val newBearing = if (kotlin.math.abs(b) > 1f && kotlin.math.abs(b - 360f) > 1f) { savedBearing = b; headingUp = false; 0f }
+                else { headingUp = true; savedBearing ?: heading }
+                scope.launch { camera.animate(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(camera.position).bearing(newBearing).build()), 300) }
+            },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = bottomInset + 72.dp),
+            containerColor = Color.White
+        ) { Icon(Icons.Default.Explore, "เข็มทิศ", Modifier.rotate(-camera.position.bearing), tint = Color(0xFFD32F2F)) }
 
         if (!branchTool) Surface(Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = bottomInset), shape = MaterialTheme.shapes.medium, tonalElevation = 3.dp) {
             Column(Modifier.padding(10.dp)) {
@@ -1312,6 +1346,19 @@ private fun decimatePoints(points: List<TrackPoint>, maxPoints: Int = 600): List
 
 private val chainageIconCache = object : LinkedHashMap<String, com.google.android.gms.maps.model.BitmapDescriptor>(128, 0.75f, true) {
     override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, com.google.android.gms.maps.model.BitmapDescriptor>) = size > 256
+}
+
+/** ลูกศรตำแหน่งปัจจุบัน ชี้ขึ้น (เหนือ) ที่มุม 0 — Marker หมุนตามทิศวิ่งเอง */
+private fun arrowIcon(): com.google.android.gms.maps.model.BitmapDescriptor {
+    val size = 96
+    val bitmap = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bitmap)
+    val path = android.graphics.Path().apply { moveTo(48f, 6f); lineTo(86f, 88f); lineTo(48f, 68f); lineTo(10f, 88f); close() }
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    paint.style = android.graphics.Paint.Style.FILL; paint.color = android.graphics.Color.rgb(39, 131, 222); canvas.drawPath(path, paint)
+    paint.style = android.graphics.Paint.Style.STROKE; paint.strokeWidth = 6f; paint.strokeJoin = android.graphics.Paint.Join.ROUND
+    paint.color = android.graphics.Color.WHITE; canvas.drawPath(path, paint)
+    return BitmapDescriptorFactory.fromBitmap(bitmap)
 }
 
 private fun chainageIconCached(label: String, above: Boolean): com.google.android.gms.maps.model.BitmapDescriptor =

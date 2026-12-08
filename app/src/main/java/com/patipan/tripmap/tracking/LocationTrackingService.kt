@@ -77,6 +77,8 @@ class LocationTrackingService : Service() {
     }
 
     private fun consumeLocation(location: Location) {
+        // ผู้ใช้แตะปุ่มเสียงระหว่างทริป → UI เปลี่ยน voiceMode ใน TrackingBus
+        TrackingBus.state.value.voiceMode.let { if (it != voiceMode) { voiceMode = it; speaker.setMode(it) } }
         val update = engine.add(GeoPoint(location.latitude, location.longitude), location.accuracy)
         if (!update.accepted) return
         val point = TrackPoint(location.latitude, location.longitude, location.accuracy, location.time, update.chainageMeters)
