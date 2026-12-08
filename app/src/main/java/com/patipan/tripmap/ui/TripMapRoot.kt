@@ -140,6 +140,8 @@ private fun TripScreen(
 
     var configuredStart by remember { mutableStateOf(StartChainageConfig()) }
     var configuredVoice by remember { mutableStateOf(VoiceMode.THAI) }
+    var detailMode by remember { mutableStateOf(false) }
+    var previewMeters by remember { mutableFloatStateOf(0f) }
     var lastVoice by remember { mutableStateOf(VoiceMode.THAI) } // โหมดที่จะกลับไปเมื่อเปิดเสียงอีกครั้ง
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
@@ -153,6 +155,7 @@ private fun TripScreen(
     val elapsed = state.startedAt?.let { (now - it).coerceAtLeast(0) } ?: 0L
     val active = activeConfig(state, configuredStart)
     val maxRoute = state.points.maxOfOrNull { it.chainageMeters } ?: 0.0
+    LaunchedEffect(maxRoute) { previewMeters = maxRoute.toFloat() } // สไลด์ตามตำแหน่งล่าสุดเหมือนเดิม จนกว่าผู้ใช้จะลากเอง
     // Back ทีละชั้น: แผงชั้นข้อมูล → แผงเพิ่มเติม → ล้างเส้นที่กำลังวาด → ออกจากโหมดวาด
     BackHandler(enabled = layersOpen || panelOpen || branchDraft.isNotEmpty() || layerState.drawMode) {
         when {
@@ -173,13 +176,8 @@ private fun TripScreen(
             config = active,
             drawMode = layerState.drawMode,
             branchTool = layerState.drawMode,
-            bottomInset = when {
-                layersOpen -> 430.dp
-                panelOpen -> 336.dp
-                layerState.drawMode -> 110.dp
-                else -> 112.dp
-            },
             layerState = layerState,
+            detailMode = detailMode, previewMeters = previewMeters,
             branchDraft = branchDraft,
             onMapTap = { latLng -> branchDraft = branchDraft + latLng },
             onJunctionTap = { editJunction = it },
@@ -235,7 +233,12 @@ private fun TripScreen(
                 )
             }
             AnimatedVisibility(visible = panelOpen && !layersOpen) {
-                ExtraPanel(state = state, context = context)
+                ExtraPanel(
+                    state = state, context = context,
+                    detailMode = detailMode, onDetailMode = { detailMode = it },
+                    previewMeters = previewMeters, onPreview = { previewMeters = it },
+                    maxChainage = maxRoute.toFloat(), drawMode = layerState.drawMode
+                )
             }
             MainBar(
                 isTracking = state.isTracking,
@@ -830,9 +833,9 @@ private fun MainBar(
     onStartStop: () -> Unit
 ) {
     Surface(shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 10.dp) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.fillMaxWidth().clickable { onTogglePanel() }, contentAlignment = Alignment.Center) {
-                Icon(if (panelOpen) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp, if (panelOpen) "ซ่อนเครื่องมือ" else "แสดงเครื่องมือ", modifier = Modifier.size(32.dp), tint = Color(0xFFF2A03D))
+        Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Box(Modifier.fillMaxWidth().height(22.dp).clickable { onTogglePanel() }, contentAlignment = Alignment.Center) {
+                Icon(if (panelOpen) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp, if (panelOpen) "ซ่อนเครื่องมือ" else "แสดงเครื่องมือ", modifier = Modifier.size(30.dp), tint = Color(0xFFF2A03D))
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 // แตะที่ป้ายเสียงเพื่อเปิด/ปิดเสียง
@@ -842,7 +845,7 @@ private fun MainBar(
                     Text(voiceLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 }
                 Spacer(Modifier.weight(1f))
-                Text(if (panelOpen) "ซ่อน" else "เครื่องมือ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.clickable { onTogglePanel() }.padding(4.dp))
+                Text(if (panelOpen) "ซ่อน" else "เครื่องมือ", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable { onTogglePanel() }.padding(4.dp))
             }
             if (!locationGranted) {
                 Button(onRequestPermissions, Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(14.dp)) { Text("อนุญาตตำแหน่ง GPS") }
@@ -862,8 +865,34 @@ private fun MainBar(
     }
 }
 
+/** ปุ่มภาพรวม/รายละเอียด + สไลด์เลือกช่วง กม. — ใช้ทั้งหน้าทริปสด (ในแผงลูกศร) และหน้าประวัติ */
 @Composable
-private fun ExtraPanel(state: TrackingState, context: Context) {
+private fun DetailControls(
+    detailMode: Boolean, onDetailMode: (Boolean) -> Unit,
+    previewMeters: Float, onPreview: (Float) -> Unit, maxChainage: Float,
+    drawMode: Boolean, sliderEnabled: Boolean = true
+) {
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            FilterChip(!detailMode, { onDetailMode(false) }, label = { Text("ภาพรวม · 1 กม.") })
+            Spacer(Modifier.width(6.dp))
+            FilterChip(detailMode, { onDetailMode(true) }, label = { Text("รายละเอียด · 100 ม.") })
+        }
+        if (drawMode) Text("โหมดวาด — ใช้แถบปุ่มด้านล่าง", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+        else Text("แตะค้างเพื่อเพิ่มทางแยก · แตะจุดเพื่อแก้ไข", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+        if (detailMode) {
+            Text("เลือกช่วง กม. ${(previewMeters / 1000).toInt()}", style = MaterialTheme.typography.labelSmall)
+            Slider(previewMeters, onPreview, valueRange = 0f..maxChainage.coerceAtLeast(1f), enabled = sliderEnabled)
+        }
+    }
+}
+
+@Composable
+private fun ExtraPanel(
+    state: TrackingState, context: Context,
+    detailMode: Boolean, onDetailMode: (Boolean) -> Unit,
+    previewMeters: Float, onPreview: (Float) -> Unit, maxChainage: Float, drawMode: Boolean
+) {
     var exportFormat by remember { mutableStateOf<ReportFormat?>(null) }
     exportFormat?.let { f ->
         ExportDialog(
@@ -874,6 +903,8 @@ private fun ExtraPanel(state: TrackingState, context: Context) {
     }
     Surface(Modifier.fillMaxWidth().padding(horizontal = 10.dp), shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 6.dp) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            DetailControls(detailMode, onDetailMode, previewMeters, onPreview, maxChainage, drawMode, sliderEnabled = state.points.size > 1)
+            HorizontalDivider()
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(if (state.isTracking) "●" else "○", color = if (state.isTracking) Color(0xFF2D865E) else Color.Gray)
                 Spacer(Modifier.width(8.dp))
@@ -1034,8 +1065,9 @@ private fun RealtimeMap(
     drawMode: Boolean = false,
     /** กำลังวาดทางแยก: ซ่อนแผงชิป/สไลด์ด้านล่างทั้งหมด ให้แผนที่ใช้พื้นที่เต็ม */
     branchTool: Boolean = false,
-    bottomInset: Dp = 12.dp,
     layerState: MapLayerState = MapLayerState(),
+    detailMode: Boolean = false,
+    previewMeters: Float = 0f,
     branchDraft: List<LatLng> = emptyList(),
     onMapTap: (LatLng) -> Unit = {},
     onJunctionTap: (JunctionPoint) -> Unit = {},
@@ -1053,8 +1085,6 @@ private fun RealtimeMap(
     var heading by remember { mutableFloatStateOf(0f) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var detailMode by remember { mutableStateOf(false) }
-    var previewMeters by remember(points) { mutableFloatStateOf(points.maxOfOrNull { it.chainageMeters.toFloat() } ?: 0f) }
     var pendingJunctionLatLng by remember { mutableStateOf<LatLng?>(null) }
     val maxChainage = remember(points) { points.maxOfOrNull { it.chainageMeters.toFloat() } ?: 0f }
 
@@ -1185,24 +1215,6 @@ private fun RealtimeMap(
                 },
                 containerColor = Color.White
             ) { Icon(if (follow) Icons.Default.MyLocation else Icons.Default.LocationSearching, "กลับตำแหน่งปัจจุบัน", tint = Color(0xFF2783DE)) }
-        }
-
-        if (!branchTool) Surface(Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = bottomInset), shape = MaterialTheme.shapes.medium, tonalElevation = 3.dp) {
-            Column(Modifier.padding(10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    FilterChip(!detailMode, { detailMode = false }, label = { Text("ภาพรวม · ทุก 1 กม.") })
-                    Spacer(Modifier.width(6.dp))
-                    FilterChip(detailMode, { detailMode = true }, label = { Text("รายละเอียด · ทุก 100 ม.") })
-                }
-                if (drawMode) {
-                    Text("โหมดวาด — ใช้แถบปุ่มด้านล่าง", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                } else {
-                    Text("แตะค้างเพื่อเพิ่มทางแยก · แตะจุดเพื่อแก้ไข", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
-                }
-                if (detailMode) {
-                    Slider(previewMeters, { previewMeters = it }, valueRange = 0f..maxChainage.coerceAtLeast(1f), enabled = points.size > 1)
-                }
-            }
         }
     }
 
@@ -1854,6 +1866,7 @@ private fun HistoryMap(
     val coordinates = remember(points) { decimatePoints(points).map { LatLng(it.latitude, it.longitude) } }
     val camera = rememberCameraPositionState()
     var mapLoaded by remember { mutableStateOf(false) }
+    var controlsOpen by remember { mutableStateOf(false) }
     var detailMode by remember { mutableStateOf(false) }
     var previewMeters by remember(points) { mutableFloatStateOf(points.maxOfOrNull { it.chainageMeters.toFloat() } ?: 0f) }
     var pendingAdd by remember { mutableStateOf<LatLng?>(null) }
@@ -1938,21 +1951,14 @@ private fun HistoryMap(
                 )
             }
         }
-        if (!branchTool) Surface(Modifier.align(Alignment.BottomStart).padding(10.dp), shape = MaterialTheme.shapes.medium, tonalElevation = 3.dp) {
-            Column(Modifier.padding(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    FilterChip(!detailMode, { detailMode = false }, label = { Text("ภาพรวม · 1 กม.") })
-                    Spacer(Modifier.width(6.dp))
-                    FilterChip(detailMode, { detailMode = true }, label = { Text("รายละเอียด · 100 ม.") })
-                }
-                if (drawMode) {
-                    Text("โหมดวาด — ใช้แถบปุ่มด้านล่าง", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                } else {
-                    Text("แตะค้างเพื่อเพิ่มทางแยก • แตะจุดเพื่อแก้ไข", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
-                }
-                if (detailMode && points.isNotEmpty()) {
-                    Text("เลือกช่วง กม. ${(previewMeters / 1000).toInt()}", style = MaterialTheme.typography.labelSmall)
-                    Slider(previewMeters, { previewMeters = it }, valueRange = 0f..maxChainage.coerceAtLeast(1f))
+        // แผงควบคุมซ่อนไว้หลังลูกศร — แผนที่ได้พื้นที่เต็ม แตะลูกศรเมื่ออยากเปลี่ยนระยะป้าย
+        if (!branchTool) Column(Modifier.align(Alignment.BottomCenter), horizontalAlignment = Alignment.CenterHorizontally) {
+            Surface(Modifier.clickable { controlsOpen = !controlsOpen }, shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp), tonalElevation = 3.dp) {
+                Icon(if (controlsOpen) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp, if (controlsOpen) "ซ่อนตัวเลือกป้าย" else "ตัวเลือกป้าย กม.", Modifier.padding(horizontal = 28.dp, vertical = 2.dp).size(28.dp), tint = Color(0xFFF2A03D))
+            }
+            if (controlsOpen) Surface(Modifier.fillMaxWidth(), tonalElevation = 3.dp) {
+                Box(Modifier.padding(10.dp)) {
+                    DetailControls(detailMode, { detailMode = it }, previewMeters, { previewMeters = it }, maxChainage, drawMode, sliderEnabled = points.size > 1)
                 }
             }
         }
