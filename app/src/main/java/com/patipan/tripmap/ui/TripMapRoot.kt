@@ -945,19 +945,14 @@ private fun ExtraPanel(
 
 @Composable
 private fun ChainageSettingsDialog(initialConfig: StartChainageConfig, initialVoice: VoiceMode, onDismiss: () -> Unit, onSave: (StartChainageConfig, VoiceMode) -> Unit) {
-    var km by remember { mutableStateOf((initialConfig.meters / 1000).toString()) }
-    var hundred by remember { mutableStateOf(((initialConfig.meters % 1000) / 100).toString()) }
+    var startText by remember { mutableStateOf(chainageInput(initialConfig.meters)) }
     var direction by remember { mutableStateOf(initialConfig.direction) }
     var voice by remember { mutableStateOf(initialVoice) }
-    val safeHundred = hundred.toIntOrNull()?.coerceIn(0, 9) ?: 0
-    val startMeters = (km.toIntOrNull() ?: 0) * 1000 + safeHundred * 100
+    val startMeters = smartChainage(startText).coerceAtLeast(0)
     AlertDialog(onDismissRequest = onDismiss, title = { Text("กำหนด Start chainage") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("เช่น กม.4+000 หรือ กม.12+000", style = MaterialTheme.typography.bodySmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(km, { km = it.filter(Char::isDigit).take(5) }, Modifier.weight(1f), label = { Text("กม.") }, singleLine = true)
-                OutlinedTextField(hundred, { hundred = it.filter(Char::isDigit).take(1) }, Modifier.weight(1f), label = { Text("+ x00 ม.") }, singleLine = true)
-            }
+            ChainageField(startText, { startText = it }, "กม. เริ่มต้น เช่น 4+000", Modifier.fillMaxWidth())
             Text("เริ่มที่ ${chainageLabel(startMeters)}", fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = direction == ChainageDirection.LT, onClick = { direction = ChainageDirection.LT }, label = { Text("LT · นับเพิ่ม") })
@@ -1809,12 +1804,36 @@ internal fun smartChainage(text: String): Int {
 private fun displayToRoute(display: Int, config: StartChainageConfig): Int =
     if (config.direction == ChainageDirection.LT) display - config.meters else config.meters - display
 
-/** ช่องกรอก กม.: พิมพ์อิสระ พอออกจากช่องจะจัดรูปเป็น 0+000 ให้เอง */
+/**
+ * จัดรูปตัวเลขขณะพิมพ์: 1000 → "1+000", 12500 → "12+500"; 1–3 หลักแสดงตามที่พิมพ์ (ยังไม่รู้ว่าเป็น กม. หรือเมตร)
+ * ถ้าพิมพ์ "+" เอง และตามด้วย ≤3 หลัก คงไว้ตามนั้น ("1+50" ไม่ถูกตีเป็น 150)
+ */
+internal fun liveChainage(raw: String): String {
+    val clean = raw.filter { it.isDigit() || it == '+' }
+    val plus = clean.indexOf('+')
+    if (plus >= 0) {
+        val left = clean.substring(0, plus).filter(Char::isDigit).take(5)
+        val right = clean.substring(plus + 1).filter(Char::isDigit)
+        if (right.length <= 3) return "${left.ifEmpty { "0" }}+$right"
+    }
+    val d = clean.filter(Char::isDigit).take(8)
+    return if (d.length >= 4) d.dropLast(3) + "+" + d.takeLast(3) else d
+}
+
+/** ช่องกรอก กม.: เห็นเป็น 0+000 ทันทีขณะพิมพ์ และเมื่อออกจากช่องจะเติมให้ครบรูป */
 @Composable
 private fun ChainageField(text: String, onText: (String) -> Unit, label: String, modifier: Modifier = Modifier) {
     var wasFocused by remember { mutableStateOf(false) }
+    var field by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(text.length))) }
+    // ค่าเปลี่ยนจากภายนอก (ปุ่มลัดช่วง) → ตามไปด้วย
+    if (field.text != text) field = androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(text.length))
     OutlinedTextField(
-        text, { onText(it.filter { c -> c.isDigit() || c == '+' }.take(12)) },
+        field,
+        { input ->
+            val formatted = liveChainage(input.text)
+            field = androidx.compose.ui.text.input.TextFieldValue(formatted, androidx.compose.ui.text.TextRange(formatted.length))
+            onText(formatted)
+        },
         modifier.onFocusChanged { f ->
             if (wasFocused && !f.isFocused) onText(chainageInput(smartChainage(text)))
             wasFocused = f.isFocused
