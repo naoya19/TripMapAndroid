@@ -1052,6 +1052,7 @@ private fun RealtimeMap(
     var savedBearing by remember { mutableStateOf<Float?>(null) }
     var heading by remember { mutableFloatStateOf(0f) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var detailMode by remember { mutableStateOf(false) }
     var previewMeters by remember(points) { mutableFloatStateOf(points.maxOfOrNull { it.chainageMeters.toFloat() } ?: 0f) }
     var pendingJunctionLatLng by remember { mutableStateOf<LatLng?>(null) }
@@ -1075,6 +1076,7 @@ private fun RealtimeMap(
     }
 
     LaunchedEffect(points.size) { headingOf(points)?.let { heading = it } }
+    LaunchedEffect(camera.isMoving) { if (camera.isMoving && camera.cameraMoveStartedReason == CameraMoveStartedReason.GESTURE) follow = false }
     // ติดตามแบบ Google Maps: หมุนแผนที่ตามทิศที่วิ่ง (headingUp) หรือหันเหนือขึ้นบน (กดเข็มทิศ)
     val trackBearing = if (headingUp && !drawMode) heading else 0f
     LaunchedEffect(mapLoaded, points.size, follow, trackBearing) {
@@ -1151,22 +1153,39 @@ private fun RealtimeMap(
             }
         }
 
-        FloatingActionButton(
-            onClick = { follow = true },
-            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = bottomInset),
-            containerColor = Color.White
-        ) { Icon(Icons.Default.MyLocation, "ติดตามตำแหน่ง") }
-        // เข็มทิศ: แตะ = หันทิศเหนือขึ้นบน, แตะอีกครั้ง = กลับมุมมองเดิม (เหมือน Google Maps)
-        SmallFloatingActionButton(
-            onClick = {
-                val b = camera.position.bearing
-                val newBearing = if (kotlin.math.abs(b) > 1f && kotlin.math.abs(b - 360f) > 1f) { savedBearing = b; headingUp = false; 0f }
-                else { headingUp = true; savedBearing ?: heading }
-                scope.launch { camera.animate(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(camera.position).bearing(newBearing).build()), 300) }
-            },
-            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = bottomInset + 72.dp),
-            containerColor = Color.White
-        ) { Icon(Icons.Default.Explore, "เข็มทิศ", Modifier.rotate(-camera.position.bearing), tint = Color(0xFFD32F2F)) }
+        // ปุ่มลอยอยู่ขอบขวากลางจอ — ไม่ถูกแผงด้านล่างบัง ไม่ว่าแผงจะสูงแค่ไหน
+        val northUp = camera.position.bearing.let { it < 1f || it > 359f }
+        Column(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            // เข็มทิศ: แตะ = หันทิศเหนือขึ้นบน (ปุ่มเปลี่ยนเป็นตัว N), แตะ N = กลับมุมมองเดิม (เหมือน Google Maps)
+            SmallFloatingActionButton(
+                onClick = {
+                    val newBearing = if (northUp) { headingUp = true; savedBearing ?: heading }
+                    else { savedBearing = camera.position.bearing; headingUp = false; 0f }
+                    scope.launch { camera.animate(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(camera.position).bearing(newBearing).build()), 300) }
+                },
+                containerColor = Color.White
+            ) {
+                if (northUp) Text("N", fontWeight = FontWeight.Bold, color = Color(0xFFD32F2F), style = MaterialTheme.typography.titleMedium)
+                else Icon(Icons.Default.Explore, "เข็มทิศ", Modifier.rotate(-camera.position.bearing), tint = Color(0xFFD32F2F))
+            }
+            // กลับตำแหน่งปัจจุบัน: ไอคอนทึบ = กำลังตามอยู่, โปร่ง = เลื่อนแผนที่ออกมาแล้ว
+            FloatingActionButton(
+                onClick = {
+                    follow = true
+                    val last = coordinates.lastOrNull()
+                    if (last != null) {
+                        scope.launch { camera.animate(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder().target(last).zoom(18f).bearing(trackBearing).tilt(0f).build()), 400) }
+                    } else if (locationGranted) {
+                        @android.annotation.SuppressLint("MissingPermission")
+                        fun goToDevice() = com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(context).lastLocation.addOnSuccessListener { loc ->
+                            loc?.let { scope.launch { camera.animate(CameraUpdateFactory.newLatLngZoom(LatLng(it.latitude, it.longitude), 18f), 400) } }
+                        }
+                        goToDevice()
+                    }
+                },
+                containerColor = Color.White
+            ) { Icon(if (follow) Icons.Default.MyLocation else Icons.Default.LocationSearching, "กลับตำแหน่งปัจจุบัน", tint = Color(0xFF2783DE)) }
+        }
 
         if (!branchTool) Surface(Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = bottomInset), shape = MaterialTheme.shapes.medium, tonalElevation = 3.dp) {
             Column(Modifier.padding(10.dp)) {
