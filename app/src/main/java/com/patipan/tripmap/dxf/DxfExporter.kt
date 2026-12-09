@@ -155,6 +155,15 @@ object DxfExporter {
                 }
         }
 
+        // เส้นแยกที่ลากไปชนถนนหลัก = จุดเชื่อมอีกจุด: ถนนหลัก 2 แขน + แขนที่มาบรรจบ 1 = 3 แยก
+        for (j in junctions) {
+            val last = j.path.lastOrNull()?.takeIf { j.path.size >= 2 } ?: continue
+            val end = project(last.lat, last.lng)
+            if (RoadGeometry.distToPolyline(routeXy, end) <= 1.5 &&
+                junctionLabels.none { hypot(it.first.x - end.x, it.first.y - end.y) <= 12.0 }
+            ) junctionLabels += end to "3 แยก"
+        }
+
         // ── เตรียมชั้น ──
         val writer = DxfWriter()
         writer.defineLayer("ROUTE_CENTERLINE", 5)
