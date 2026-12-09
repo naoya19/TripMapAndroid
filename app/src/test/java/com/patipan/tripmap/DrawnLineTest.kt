@@ -17,11 +17,15 @@ class DrawnLineTest {
         assertEquals(listOf(taps.first(), taps.last()), j.path)
     }
 
-    @Test fun drawnLineIsPlainPolylineWithoutJunctionLabel() {
-        val j = drawnLine(route, listOf(GeoPoint(13.001, 100.0), GeoPoint(13.001, 100.0005)))!!
-        val (w, _) = DxfExporter.render(route, listOf(j), StartChainageConfig(), emptyList(), DxfExporter.Options(), 100)
-        val text = java.io.File.createTempFile("drawn", ".dxf").also { w.save(it) }.readText()
-        assertTrue(text.contains("DRAWN"))
-        assertFalse(text.contains("แยก"))
+    @Test fun drawnLineIsRoadWithEdgesAndNoJunctionLabel() {
+        fun dxf(js: List<JunctionPoint>): String {
+            val (w, _) = DxfExporter.render(route, js, StartChainageConfig(), emptyList(), DxfExporter.Options(), 100)
+            return java.io.File.createTempFile("drawn", ".dxf").also { w.save(it) }.readText()
+        }
+        val j = drawnLine(route, listOf(GeoPoint(13.001, 100.001), GeoPoint(13.001, 100.0015)))!!
+        val without = dxf(emptyList()); val with = dxf(listOf(j))
+        fun count(t: String) = Regex("POLYLINE").findAll(t).count()
+        assertTrue(count(with) >= count(without) + 3) // ขอบ 2 ข้าง + เส้นอื่นของถนนที่วาด
+        assertFalse(with.contains("แยก"))
     }
 }
