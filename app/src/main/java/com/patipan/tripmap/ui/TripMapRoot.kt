@@ -40,6 +40,7 @@ import com.patipan.tripmap.data.SurfaceKind
 import com.patipan.tripmap.data.TripEntity
 import com.patipan.tripmap.data.TripWithPoints
 import com.patipan.tripmap.share.*
+import com.patipan.tripmap.share.safeFileName
 import com.patipan.tripmap.tracking.*
 import com.patipan.tripmap.update.UpdateChecker
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -149,7 +150,6 @@ private fun TripScreen(
     var layerState by remember { mutableStateOf(MapLayerState()) }
 
     var detailMode by remember { mutableStateOf(false) }
-    var previewMeters by remember { mutableFloatStateOf(0f) }
     // ความสูงของแผงด้านล่างทั้งหมด — ปุ่มบนแผนที่ลอยอยู่เหนือแผงพอดี ไม่ชนขอบ ไม่ถูกบัง
     var bottomStack by remember { mutableStateOf(0.dp) }
     val density = LocalDensity.current
@@ -166,7 +166,6 @@ private fun TripScreen(
     val elapsed = state.startedAt?.let { (now - it).coerceAtLeast(0) } ?: 0L
     val active = activeConfig(state, configuredStart)
     val maxRoute = state.points.maxOfOrNull { it.chainageMeters } ?: 0.0
-    LaunchedEffect(maxRoute) { previewMeters = maxRoute.toFloat() } // สไลด์ตามตำแหน่งล่าสุดเหมือนเดิม จนกว่าผู้ใช้จะลากเอง
     // Back ทีละชั้น: แผงชั้นข้อมูล → แผงเพิ่มเติม → ล้างเส้นที่กำลังวาด → ออกจากโหมดวาด
     BackHandler(enabled = layersOpen || panelOpen || branchDraft.isNotEmpty() || layerState.drawMode) {
         when {
@@ -189,7 +188,7 @@ private fun TripScreen(
             branchTool = layerState.drawMode,
             layerState = layerState,
             bottomInset = bottomStack,
-            detailMode = detailMode, previewMeters = previewMeters,
+            detailMode = detailMode,
             branchDraft = branchDraft,
             onMapTap = { latLng -> branchDraft = branchDraft + latLng },
             onJunctionTap = { editJunction = it },
@@ -248,8 +247,7 @@ private fun TripScreen(
                 ExtraPanel(
                     state = state, context = context,
                     detailMode = detailMode, onDetailMode = { detailMode = it },
-                    previewMeters = previewMeters, onPreview = { previewMeters = it },
-                    maxChainage = maxRoute.toFloat(), drawMode = layerState.drawMode
+                    drawMode = layerState.drawMode
                 )
             }
             MainBar(
@@ -855,33 +853,24 @@ private fun MainBar(
     }
 }
 
-/** ปุ่มภาพรวม/รายละเอียด + สไลด์เลือกช่วง กม. — ใช้ทั้งหน้าทริปสด (ในแผงลูกศร) และหน้าประวัติ */
+/** ปุ่มเลือกระยะป้าย: กิโลเมตร (ทุก 1 กม.) / ระยะ 100 ม. — แสดงทุกป้ายตลอดเส้นทางทั้งสองโหมด */
 @Composable
-private fun DetailControls(
-    detailMode: Boolean, onDetailMode: (Boolean) -> Unit,
-    previewMeters: Float, onPreview: (Float) -> Unit, maxChainage: Float,
-    drawMode: Boolean, sliderEnabled: Boolean = true
-) {
+private fun DetailControls(detailMode: Boolean, onDetailMode: (Boolean) -> Unit, drawMode: Boolean) {
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            FilterChip(!detailMode, { onDetailMode(false) }, label = { Text("ภาพรวม · 1 กม.") })
+            FilterChip(!detailMode, { onDetailMode(false) }, label = { Text("กิโลเมตร") })
             Spacer(Modifier.width(6.dp))
-            FilterChip(detailMode, { onDetailMode(true) }, label = { Text("รายละเอียด · 100 ม.") })
+            FilterChip(detailMode, { onDetailMode(true) }, label = { Text("ระยะ 100 ม.") })
         }
         if (drawMode) Text("โหมดวาด — ใช้แถบปุ่มด้านล่าง", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
         else Text("แตะค้างเพื่อเพิ่มทางแยก · แตะจุดเพื่อแก้ไข", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (detailMode) {
-            Text("เลือกช่วง กม. ${(previewMeters / 1000).toInt()}", style = MaterialTheme.typography.labelSmall)
-            Slider(previewMeters, onPreview, valueRange = 0f..maxChainage.coerceAtLeast(1f), enabled = sliderEnabled)
-        }
     }
 }
 
 @Composable
 private fun ExtraPanel(
     state: TrackingState, context: Context,
-    detailMode: Boolean, onDetailMode: (Boolean) -> Unit,
-    previewMeters: Float, onPreview: (Float) -> Unit, maxChainage: Float, drawMode: Boolean
+    detailMode: Boolean, onDetailMode: (Boolean) -> Unit, drawMode: Boolean
 ) {
     var exportFormat by remember { mutableStateOf<ReportFormat?>(null) }
     exportFormat?.let { f ->
@@ -893,7 +882,7 @@ private fun ExtraPanel(
     }
     Surface(Modifier.fillMaxWidth().padding(horizontal = 10.dp), shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 6.dp) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            DetailControls(detailMode, onDetailMode, previewMeters, onPreview, maxChainage, drawMode, sliderEnabled = state.points.size > 1)
+            DetailControls(detailMode, onDetailMode, drawMode)
             HorizontalDivider()
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(if (state.isTracking) "●" else "○", color = if (state.isTracking) Color(0xFF2D865E) else Color.Gray)
@@ -1082,7 +1071,6 @@ private fun RealtimeMap(
     layerState: MapLayerState = MapLayerState(),
     bottomInset: Dp = 12.dp,
     detailMode: Boolean = false,
-    previewMeters: Float = 0f,
     branchDraft: List<LatLng> = emptyList(),
     onMapTap: (LatLng) -> Unit = {},
     onJunctionTap: (JunctionPoint) -> Unit = {},
@@ -1107,9 +1095,8 @@ private fun RealtimeMap(
     val maxChainage = remember(points) { points.maxOfOrNull { it.chainageMeters.toFloat() } ?: 0f }
 
     val interval = if (detailMode) 100 else 1_000
-    val selectedKm = if (detailMode) previewMeters.toInt() / 1_000 else null
-    val markers = remember(points, interval, config, selectedKm, layerState.showChainage) {
-        if (layerState.showChainage) chainageMarkers(points, interval, config, selectedKm) else emptyList()
+    val markers = remember(points, interval, config, layerState.showChainage) {
+        if (layerState.showChainage) chainageMarkers(points, interval, config) else emptyList()
     }
     val segmentLines = remember(points, roadSegments, layerState.showSegments) {
         if (!layerState.showSegments) return@remember emptyList()
@@ -1575,6 +1562,8 @@ private fun HistoryDetailScreen(
     }
 
     val scope = rememberCoroutineScope()
+    var infoOpen by remember { mutableStateOf(false) }
+    var detailMode by remember { mutableStateOf(false) }
 
     Scaffold(topBar = {
         TopAppBar(
@@ -1587,7 +1576,7 @@ private fun HistoryDetailScreen(
                         if (drawMode) "ออกจากโหมดวาด" else "โหมดวาดทางแยก"
                     )
                 }
-                IconButton({ onSaveTripFile(trip.id, "${tripDisplayName(trip).replace(Regex("[^A-Za-z0-9._-]+"), "_").take(40)}.tripmap") }) { Icon(Icons.Default.Save, "บันทึกไฟล์ทริป") }
+                IconButton({ onSaveTripFile(trip.id, "${safeFileName(tripDisplayName(trip))}.tripmap") }) { Icon(Icons.Default.Save, "บันทึกไฟล์ทริป") }
                 IconButton({ renameOpen = true }) { Icon(Icons.Default.Edit, "แก้ไขชื่อ") }
                 IconButton({ deleteOpen = true }) { Icon(Icons.Default.Delete, "ลบทริป", tint = MaterialTheme.colorScheme.error) }
             }
@@ -1598,6 +1587,7 @@ private fun HistoryDetailScreen(
                 points, junctions, Modifier.weight(1f), tripConfig,
                 roadSegments = segments, showSegments = showSegments,
                 drawMode = drawMode, branchTool = drawMode, branchDraft = branchDraft,
+                detailMode = detailMode,
                 onMapTap = { latLng -> branchDraft = branchDraft + latLng },
                 onAddJunction = { onAddJunction(trip.id, it) },
                 onDeleteJunction = { onDeleteJunction(trip.id, it) },
@@ -1620,10 +1610,20 @@ private fun HistoryDetailScreen(
 
             // โหมดวาด: ซ่อนรายละเอียดทั้งหมด ให้แผนที่ใช้พื้นที่เต็ม เหลือแค่แถบปุ่มด้านล่าง
             if (drawMode) Spacer(Modifier.navigationBarsPadding())
-            else Column(
-                Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()).padding(16.dp),
+            else {
+            // ลูกศรส้ม: แตะเพื่อเปิด/ซ่อนแผงข้อมูล เหมือนหน้าทริป (ปิดไว้ก่อน แผนที่ได้พื้นที่เต็ม)
+            Surface(Modifier.fillMaxWidth().clickable { infoOpen = !infoOpen }, shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp), shadowElevation = 6.dp) {
+                Box(Modifier.fillMaxWidth().height(26.dp), contentAlignment = Alignment.Center) {
+                    Icon(if (infoOpen) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp, if (infoOpen) "ซ่อนข้อมูล" else "แสดงข้อมูล", Modifier.size(30.dp), tint = Color(0xFFF2A03D))
+                }
+            }
+            AnimatedVisibility(visible = infoOpen) {
+            Column(
+                Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                DetailControls(detailMode, { detailMode = it }, drawMode)
+                HorizontalDivider()
                 Text(SimpleDateFormat("d MMMM yyyy, HH:mm", Locale("th", "TH")).format(Date(trip.startedAt)), fontWeight = FontWeight.SemiBold)
                 Row(Modifier.fillMaxWidth()) {
                     Stat("ระยะสุทธิ", "%.2f กม.".format(trip.netDistanceMeters / 1000), Modifier.weight(1f))
@@ -1667,7 +1667,9 @@ private fun HistoryDetailScreen(
                     }
                 }
             }
-            // แถบล่างคงที่: เพิ่มช่วง · Export · Save (ซ่อนในโหมดวาด เพราะมีแถบวาดแทน)
+            }
+            }
+            // แถบล่างคงที่: เพิ่มช่วง · Export (ซ่อนในโหมดวาด เพราะมีแถบวาดแทน; Save อยู่ที่ไอคอนแผ่นดิสก์ด้านบน)
             if (!drawMode) PillBar {
                 Pill("เพิ่มช่วง", Icons.Default.Add, Modifier.weight(1f)) {
                     editSegment = RoadSegment(
@@ -1676,9 +1678,6 @@ private fun HistoryDetailScreen(
                     )
                 }
                 Pill("Export", Icons.Default.FileUpload, Modifier.weight(1f), filled = true) { exportOpen = true }
-                Pill("Save", Icons.Default.Save, Modifier.weight(1f)) {
-                    onSaveTripFile(trip.id, "${tripDisplayName(trip).replace(Regex("[^A-Za-z0-9._-]+"), "_").take(40)}.tripmap")
-                }
             }
         }
     }
@@ -1907,6 +1906,7 @@ private fun HistoryMap(
     onDeleteJunction: (Long) -> Unit = {},
     onJunctionTap: (JunctionPoint) -> Unit = {},
     onSegmentTap: (RoadSegment) -> Unit = {},
+    detailMode: Boolean = false,
     labelShifts: Map<Int, Double> = emptyMap(),
     /** ลากป้าย กม. (คีย์ = ระยะเดิม) ไปที่ระยะใหม่; null = คืนตำแหน่งเดิม */
     onShiftLabel: (Int, Double?) -> Unit = { _, _ -> }
@@ -1914,15 +1914,11 @@ private fun HistoryMap(
     val coordinates = remember(points) { decimatePoints(points).map { LatLng(it.latitude, it.longitude) } }
     val camera = rememberCameraPositionState()
     var mapLoaded by remember { mutableStateOf(false) }
-    var controlsOpen by remember { mutableStateOf(false) }
-    var detailMode by remember { mutableStateOf(false) }
-    var previewMeters by remember(points) { mutableFloatStateOf(points.maxOfOrNull { it.chainageMeters.toFloat() } ?: 0f) }
     var pendingAdd by remember { mutableStateOf<LatLng?>(null) }
     var pendingDeleteJunction by remember { mutableStateOf<JunctionPoint?>(null) }
     val maxChainage = remember(points) { points.maxOfOrNull { it.chainageMeters.toFloat() } ?: 0f }
     val interval = if (detailMode) 100 else 1_000
-    val selectedKm = if (detailMode) previewMeters.toInt() / 1_000 else null
-    val markers = remember(points, interval, config, selectedKm, labelShifts) { chainageMarkers(points, interval, config, selectedKm, labelShifts) }
+    val markers = remember(points, interval, config, labelShifts) { chainageMarkers(points, interval, config, null, labelShifts) }
     val segmentLines = remember(points, roadSegments, showSegments) {
         if (!showSegments) return@remember emptyList()
         roadSegments.mapNotNull { seg ->
@@ -1997,17 +1993,6 @@ private fun HistoryMap(
                     icon = BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_ORANGE),
                     onClick = { onJunctionTap(junction); true }
                 )
-            }
-        }
-        // แผงควบคุมซ่อนไว้หลังลูกศร — แผนที่ได้พื้นที่เต็ม แตะลูกศรเมื่ออยากเปลี่ยนระยะป้าย
-        if (!branchTool) Column(Modifier.align(Alignment.BottomCenter), horizontalAlignment = Alignment.CenterHorizontally) {
-            Surface(Modifier.clickable { controlsOpen = !controlsOpen }, shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp), tonalElevation = 3.dp) {
-                Icon(if (controlsOpen) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp, if (controlsOpen) "ซ่อนตัวเลือกป้าย" else "ตัวเลือกป้าย กม.", Modifier.padding(horizontal = 28.dp, vertical = 2.dp).size(28.dp), tint = Color(0xFFF2A03D))
-            }
-            if (controlsOpen) Surface(Modifier.fillMaxWidth(), tonalElevation = 3.dp) {
-                Box(Modifier.padding(10.dp)) {
-                    DetailControls(detailMode, { detailMode = it }, previewMeters, { previewMeters = it }, maxChainage, drawMode, sliderEnabled = points.size > 1)
-                }
             }
         }
     }

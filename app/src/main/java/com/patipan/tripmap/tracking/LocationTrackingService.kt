@@ -138,6 +138,11 @@ class LocationTrackingService : Service() {
             // toEntity เก็บค่าถนน/หมายเหตุ/เส้นทางแยกครบ (เดิมบันทึกแค่ตำแหน่งกับชนิด ค่าที่แก้ระหว่างทริปหาย)
             if (snapshot.junctions.isNotEmpty()) dao.insertJunctions(snapshot.junctions.map { it.copy(id = 0).toEntity(tripId) })
             snapshot.roadSegments.forEach { dao.insertSegment(it.copy(id = 0).toEntity(tripId)) }
+            // ตั้งชื่อเริ่มต้นจากตำแหน่งจุดเริ่ม (จังหวัด อำเภอ + วันเวลา) — ต้องทำก่อน stopSelf เพราะ scope ถูกยกเลิกตอนปิดบริการ
+            snapshot.points.firstOrNull()?.let { first ->
+                com.patipan.tripmap.share.defaultTripName(applicationContext, first.latitude, first.longitude, startedAt)
+                    ?.let { dao.updateTripName(tripId, it) }
+            }
             TrackingBus.modify { it.copy(ttsStatus = "บันทึกทริปแล้ว") }
             stopSelf()
         }

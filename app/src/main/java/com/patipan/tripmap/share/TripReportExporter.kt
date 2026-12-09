@@ -39,7 +39,9 @@ object TripReportExporter {
     fun share(context: Context, report: TripReport, format: ReportFormat, preview: Boolean = false) {
         val prepared = prepareReport(report)
         val dir = File(context.cacheDir, "trip-reports").apply { mkdirs() }
-        val safeBase = report.name.ifBlank { "trip-route" }.replace(Regex("[^A-Za-z0-9._-]+"), "_").take(40).ifBlank { "trip-route" }
+        // ถ้าช่วงที่ export มีช่วงถนนที่ตั้งชื่อไว้ช่วงเดียว ใช้ชื่อช่วงนั้นเป็นชื่อไฟล์ ไม่งั้นใช้ชื่อทริป
+        val segmentName = prepared.roadSegments.filter { it.name.isNotBlank() }.singleOrNull()?.name
+        val safeBase = safeFileName(segmentName ?: report.name)
         // ใส่ช่วงที่เลือกในชื่อไฟล์ (เช่น _km1-6) ให้แต่ละช่วงเป็นไฟล์คนละชื่อ — กันโปรแกรมดู CAD เปิดไฟล์ชื่อเดิมที่ค้างแคชจากการส่งออกครั้งก่อน
         val rangeTag = run {
             val maxAll = report.points.maxOfOrNull { it.chainageMeters.toInt() } ?: 0
