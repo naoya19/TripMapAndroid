@@ -79,6 +79,11 @@ object DxfExporter {
     ): Pair<DxfWriter, String> {
         require(points.size >= 2) { "ต้องมีอย่างน้อย 2 จุดในเส้นทางถึงจะสร้าง DXF ได้" }
 
+        // เส้นที่ผู้ใช้ลากวาดเอง: เขียนตามที่วาดอย่างเดียว ไม่นับเป็นทางแยก/แขนแยก
+        val drawnLines = junctions.filter { it.type == JunctionType.DRAWN && it.path.size >= 2 }
+        @Suppress("NAME_SHADOWING")
+        val junctions = junctions.filter { it.type != JunctionType.DRAWN }
+
         val maxChain = points.maxOf { it.chainageMeters }
         val segments = roadSegments
             .sortedBy { it.startChainageMeters }
@@ -169,12 +174,16 @@ object DxfExporter {
         writer.defineLayer("SURVEY_NOTE", 6)
         segments.forEachIndexed { index, seg -> writer.defineLayer(segmentLayerName(index), seg.colorIndex) }
 
-        val allX = routeXy.map { it.x } + branches.flatMap { b -> b.centerline.map { it.x } }
-        val allY = routeXy.map { it.y } + branches.flatMap { b -> b.centerline.map { it.y } }
+        writer.defineLayer("DRAWN", 30)
+        val drawnXy = drawnLines.map { d -> d.path.map { project(it.lat, it.lng) } }
+        val allX = routeXy.map { it.x } + branches.flatMap { b -> b.centerline.map { it.x } } + drawnXy.flatten().map { it.x }
+        val allY = routeXy.map { it.y } + branches.flatMap { b -> b.centerline.map { it.y } } + drawnXy.flatten().map { it.y }
         writer.writeHeader(allX.min(), allY.min(), allX.max(), allY.max())
         writer.writeTables()
         writer.writeEmptyBlocks()
         writer.beginEntities()
+
+        drawnXy.forEach { pts -> writer.writePolyline("DRAWN", pts.map { doubleArrayOf(it.x, it.y) }) }
 
         // ── เส้นกึ่งกลาง (ทั้งเส้นหลักและแขนแยก) ──
         if (options.includeCenterline) {

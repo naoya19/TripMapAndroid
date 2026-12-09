@@ -16,7 +16,8 @@ enum class ChainageDirection { LT, RT }
 enum class VoiceMode { THAI, ENGLISH, OFF }
 
 /** รูปแบบทางแยก — รวม T และกลับซ้ายที่งานสำรวจถนนต้องใช้บ่อย */
-enum class JunctionType { THREE_WAY, FOUR_WAY, T, LEFT_TURN }
+/** DRAWN = เส้นที่ผู้ใช้ลากวาดเอง (ไม่ใช่ทางแยก — ไม่มีป้ายแยก ไม่ตัดขอบถนน) */
+enum class JunctionType { THREE_WAY, FOUR_WAY, T, LEFT_TURN, DRAWN }
 
 /** ด้านของแขนแยกเทียบทิศทางเดินทาง ณ จุดนั้น — BOTH ใช้กับ 4-way เสมอ */
 enum class JunctionSide { LEFT, RIGHT, BOTH }
@@ -29,6 +30,7 @@ fun JunctionType.label() = when (this) {
     JunctionType.FOUR_WAY -> "4 แยก"
     JunctionType.T -> "ทางตัวที"
     JunctionType.LEFT_TURN -> "กลับซ้าย"
+    JunctionType.DRAWN -> "เส้นวาด"
 }
 
 data class JunctionPoint(

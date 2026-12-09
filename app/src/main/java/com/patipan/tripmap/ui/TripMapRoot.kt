@@ -236,7 +236,7 @@ private fun TripScreen(
                 onUndo = { branchDraft = branchDraft.dropLast(1) },
                 onClear = { branchDraft = emptyList() },
                 onSave = {
-                    branchJunction(state.points, branchDraft.map { GeoPoint(it.latitude, it.longitude) })?.let {
+                    drawnLine(state.points, branchDraft.map { GeoPoint(it.latitude, it.longitude) })?.let {
                         TrackingBus.addJunction(it); branchDraft = emptyList()
                     }
                 }
@@ -1220,8 +1220,8 @@ private fun RealtimeMap(
             junctions.filter { it.path.size >= 2 }.forEach { j ->
                 Polyline(points = j.path.map { LatLng(it.lat, it.lng) }, color = Color(0xFF00B8D4), width = 14f, zIndex = 14f, geodesic = true)
             }
-            if (branchDraft.size >= 2) Polyline(points = branchDraft, color = Color(0xFFF2A03D), width = 14f, zIndex = 30f, geodesic = true)
-            branchDraft.forEach { Circle(center = it, radius = 1.5, fillColor = Color(0xFFF2A03D), strokeColor = Color.White, strokeWidth = 3f, zIndex = 31f) }
+            if (branchDraft.size >= 2) Polyline(points = listOf(branchDraft.first(), branchDraft.last()), color = Color(0xFFF2A03D), width = 14f, zIndex = 30f, geodesic = true)
+            listOfNotNull(branchDraft.firstOrNull(), branchDraft.lastOrNull()).forEach { Circle(center = it, radius = 1.5, fillColor = Color(0xFFF2A03D), strokeColor = Color.White, strokeWidth = 3f, zIndex = 31f) }
 
             markers.forEachIndexed { index, marker ->
                 val labelText = chainageLabel(marker.displayMeters, config.direction)
@@ -1234,7 +1234,7 @@ private fun RealtimeMap(
                     zIndex = 15f
                 )
             }
-            if (layerState.showJunctions) junctions.forEach { junction ->
+            if (layerState.showJunctions) junctions.filter { it.type != JunctionType.DRAWN }.forEach { junction ->
                 val attrs = junction.effective(roadSegments)
                 Marker(
                     state = remember(junction.id) { MarkerState(LatLng(junction.latitude, junction.longitude)) },
@@ -1679,7 +1679,7 @@ private fun HistoryDetailScreen(
                 onUndo = { branchDraft = branchDraft.dropLast(1) },
                 onClear = { branchDraft = emptyList() },
                 onSave = {
-                    branchJunction(points, branchDraft.map { GeoPoint(it.latitude, it.longitude) })?.let {
+                    drawnLine(points, branchDraft.map { GeoPoint(it.latitude, it.longitude) })?.let {
                         onAddJunction(trip.id, it); branchDraft = emptyList()
                     }
                 }
@@ -2046,8 +2046,8 @@ private fun HistoryMap(
             junctions.filter { it.path.size >= 2 }.forEach { j ->
                 Polyline(points = j.path.map { LatLng(it.lat, it.lng) }, color = Color(0xFF00B8D4), width = 14f, zIndex = 14f, geodesic = true)
             }
-            if (branchDraft.size >= 2) Polyline(points = branchDraft, color = Color(0xFFF2A03D), width = 14f, zIndex = 30f, geodesic = true)
-            branchDraft.forEach { Circle(center = it, radius = 1.5, fillColor = Color(0xFFF2A03D), strokeColor = Color.White, strokeWidth = 3f, zIndex = 31f) }
+            if (branchDraft.size >= 2) Polyline(points = listOf(branchDraft.first(), branchDraft.last()), color = Color(0xFFF2A03D), width = 14f, zIndex = 30f, geodesic = true)
+            listOfNotNull(branchDraft.firstOrNull(), branchDraft.lastOrNull()).forEach { Circle(center = it, radius = 1.5, fillColor = Color(0xFFF2A03D), strokeColor = Color.White, strokeWidth = 3f, zIndex = 31f) }
             markers.forEach { marker ->
                 val flipped = marker.routeMeters in labelFlips
                 val side = if (flipped) config.direction.opposite() else config.direction
@@ -2085,7 +2085,7 @@ private fun HistoryMap(
                     onInfoWindowClick = { if (moved || flipped) onAdjustLabels(labelShifts - marker.routeMeters, labelFlips - marker.routeMeters) }
                 )
             }
-            junctions.forEach { junction ->
+            junctions.filter { it.type != JunctionType.DRAWN }.forEach { junction ->
                 Marker(
                     state = remember(junction.id) { MarkerState(LatLng(junction.latitude, junction.longitude)) },
                     title = junctionLabel(junction),

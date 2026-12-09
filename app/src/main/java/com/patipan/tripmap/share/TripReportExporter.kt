@@ -152,7 +152,7 @@ object TripReportExporter {
             }
         }
         val junctionPins = buildString {
-            report.junctions.forEach { j ->
+            report.junctions.filter { it.type != JunctionType.DRAWN }.forEach { j ->
                 val attrs = j.effective(report.roadSegments)
                 val typeLabel = j.type.label()
                 val sideLabel = when (j.side) { JunctionSide.LEFT -> "left"; JunctionSide.RIGHT -> "right"; JunctionSide.BOTH -> "both" }

@@ -13,24 +13,18 @@ fun decodePath(text: String?): List<GeoPoint> =
     }
 
 /**
- * สร้างจุดทางแยกจากจุดที่ผู้ใช้แตะตามแนวถนนที่แยกออกไป ([taps] จุดแรกอยู่ที่ถนนหลัก)
- * จุดแรกจะถูกดึงเข้าหาเส้นทางหลักถ้าห่างไม่เกิน 30 ม. เพื่อให้เส้นแยกต่อกับถนนหลักพอดี
- * ด้านซ้าย/ขวาดูจากปลายทางของเส้นแยกเทียบทิศทางเดินทาง; น้อยกว่า 2 จุดคืน null
+ * เส้นที่ผู้ใช้ลากวาดบนแผนที่ → เส้นตรงอัตโนมัติจากจุดแรกถึงจุดสุดท้ายที่ลาก (ตรงตามที่ลากเท่านั้น
+ * ไม่ดึงเข้าถนนหลัก ไม่นับเป็นทางแยก). น้อยกว่า 2 จุดคืน null
  */
-fun branchJunction(route: List<TrackPoint>, taps: List<GeoPoint>): JunctionPoint? {
+fun drawnLine(route: List<TrackPoint>, taps: List<GeoPoint>): JunctionPoint? {
     if (taps.size < 2 || route.size < 2) return null
-    val first = taps.first()
-    val nearest = route.minByOrNull { haversineMeters(it.latitude, it.longitude, first.lat, first.lng) } ?: return null
-    val start = if (haversineMeters(nearest.latitude, nearest.longitude, first.lat, first.lng) <= 30.0)
-        GeoPoint(nearest.latitude, nearest.longitude) else first
-    val end = taps.last()
+    val start = taps.first(); val end = taps.last()
+    if (haversineMeters(start.lat, start.lng, end.lat, end.lng) < 1.0) return null
     return JunctionPoint(
         id = System.nanoTime(),
         latitude = start.lat, longitude = start.lng,
-        type = JunctionType.THREE_WAY,
-        side = guessJunctionSide(route, end.lat, end.lng, minOffsetMeters = 0.0) ?: JunctionSide.RIGHT,
-        source = JunctionSource.MANUAL,
+        type = JunctionType.DRAWN, side = JunctionSide.BOTH, source = JunctionSource.MANUAL,
         nearestChainageMeters = nearestChainageMeters(route, start.lat, start.lng),
-        path = listOf(start) + taps.drop(1)
+        path = listOf(start, end)
     )
 }
