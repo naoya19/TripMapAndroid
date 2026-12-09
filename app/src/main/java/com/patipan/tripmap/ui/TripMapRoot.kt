@@ -1123,7 +1123,6 @@ private fun RealtimeMap(
             camera.animate(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder().target(LatLng(last.latitude, last.longitude)).zoom(18f).bearing(trackBearing).tilt(0f).build()), 500)
         }
     }
-    }
 
     Box(Modifier.fillMaxSize()) {
         GoogleMap(
