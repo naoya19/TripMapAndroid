@@ -31,7 +31,8 @@ data class TripReport(
     val roadSegments: List<RoadSegment> = emptyList(),
     val selection: ExportSelection = ExportSelection(),
     val dxfOptions: DxfExporter.Options = DxfExporter.Options(),
-    val labelShifts: Map<Int, Double> = emptyMap()
+    val labelShifts: Map<Int, Double> = emptyMap(),
+    val labelFlips: Set<Int> = emptySet()
 )
 
 object TripReportExporter {
@@ -64,7 +65,8 @@ object TripReportExporter {
                 roadSegments = prepared.roadSegments,
                 options = prepared.dxfOptions,
                 intervalMeters = prepared.selection.intervalMeters,
-                labelShifts = prepared.labelShifts
+                labelShifts = prepared.labelShifts,
+                labelFlips = prepared.labelFlips
             ).file
         }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
@@ -140,13 +142,13 @@ object TripReportExporter {
     private fun writeKmz(file: File, report: TripReport) {
         val points = report.points
         fun escape(value: String) = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-        fun label(routeMeters: Int) = chainage(report.startChainage.displayMeters(routeMeters.toDouble()).toDouble(), report.startChainage.direction.name)
+        fun label(routeMeters: Int, flip: Boolean = false) = chainage(report.startChainage.displayMeters(routeMeters.toDouble()).toDouble(), (if (flip) report.startChainage.direction.opposite() else report.startChainage.direction).name)
         val maxChain = points.maxOfOrNull { it.chainageMeters.toInt() } ?: 0
         val pins = buildString {
             for (meters in report.selection.startRouteMeters..maxChain step report.selection.intervalMeters.coerceIn(100, 1_000)) {
                 val at = report.labelShifts[meters] ?: meters.toDouble()
                 val point = points.minByOrNull { abs(it.chainageMeters - at) } ?: continue
-                append("<Placemark><name>${escape(label(meters))}</name><description>Chainage ${escape(label(meters))}</description><Point><coordinates>${point.longitude},${point.latitude},0</coordinates></Point></Placemark>")
+                append("<Placemark><name>${escape(label(meters, meters in report.labelFlips))}</name><description>Chainage ${escape(label(meters, meters in report.labelFlips))}</description><Point><coordinates>${point.longitude},${point.latitude},0</coordinates></Point></Placemark>")
             }
         }
         val junctionPins = buildString {

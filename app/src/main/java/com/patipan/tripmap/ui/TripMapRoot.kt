@@ -94,7 +94,7 @@ fun TripMapRoot(
             selectedTrip!!, viewModel::closeTrip, viewModel::renameTrip, viewModel::deleteTrip,
             viewModel::deleteJunction, viewModel::addJunction,
             viewModel::updateJunction, viewModel::saveSegment, viewModel::deleteSegment,
-            onSaveTripFile, viewModel::saveLabelShifts
+            onSaveTripFile, viewModel::saveLabelAdjust
         )
         return
     }
@@ -183,6 +183,7 @@ private fun TripScreen(
             junctions = state.junctions,
             roadSegments = state.roadSegments,
             locationGranted = locationGranted,
+            isTracking = state.isTracking,
             config = active,
             drawMode = layerState.drawMode,
             branchTool = layerState.drawMode,
@@ -1064,6 +1065,7 @@ private fun RealtimeMap(
     junctions: List<JunctionPoint>,
     roadSegments: List<RoadSegment> = emptyList(),
     locationGranted: Boolean,
+    isTracking: Boolean,
     config: StartChainageConfig,
     drawMode: Boolean = false,
     /** กำลังวาดทางแยก: ซ่อนแผงชิป/สไลด์ด้านล่างทั้งหมด ให้แผนที่ใช้พื้นที่เต็ม */
@@ -1114,10 +1116,13 @@ private fun RealtimeMap(
     LaunchedEffect(camera.isMoving) { if (camera.isMoving && camera.cameraMoveStartedReason == CameraMoveStartedReason.GESTURE) follow = false }
     // ติดตามแบบ Google Maps: หมุนแผนที่ตามทิศที่วิ่ง (headingUp) หรือหันเหนือขึ้นบน (กดเข็มทิศ)
     val trackBearing = if (headingUp && !drawMode) heading else 0f
-    LaunchedEffect(mapLoaded, points.size, follow, trackBearing) {
-        if (mapLoaded && follow && coordinates.isNotEmpty()) {
-            camera.animate(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder().target(coordinates.last()).zoom(18f).bearing(trackBearing).tilt(0f).build()), 500)
+    LaunchedEffect(mapLoaded, points.size, follow, trackBearing, isTracking) {
+        // ตามเฉพาะตอนกำลังบันทึกทริป — ทริปที่จบแล้วยังค้างจุดเก่าอยู่ใน state จึงห้ามดึงกล้องกลับไปจุดนั้น
+        val last = points.lastOrNull()
+        if (mapLoaded && follow && isTracking && last != null) {
+            camera.animate(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder().target(LatLng(last.latitude, last.longitude)).zoom(18f).bearing(trackBearing).tilt(0f).build()), 500)
         }
+    }
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -1176,7 +1181,7 @@ private fun RealtimeMap(
                     onClick = { onJunctionTap(junction); true }
                 )
             }
-            coordinates.lastOrNull()?.let {
+            coordinates.lastOrNull()?.takeIf { isTracking }?.let {
                 Marker(
                     state = remember(it) { MarkerState(it) },
                     title = "ตำแหน่ง Real-time",
@@ -1192,13 +1197,18 @@ private fun RealtimeMap(
         val northUp = camera.position.bearing.let { it < 1f || it > 359f }
         fun recenter() {
             follow = true
-            val last = coordinates.lastOrNull()
-            if (last != null) {
-                scope.launch { camera.animate(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder().target(last).zoom(18f).bearing(trackBearing).tilt(0f).build()), 400) }
+            val last = points.lastOrNull()
+            if (isTracking && last != null) {
+                scope.launch { camera.animate(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder().target(LatLng(last.latitude, last.longitude)).zoom(18f).bearing(trackBearing).tilt(0f).build()), 400) }
             } else if (locationGranted) {
+                // ไม่ได้บันทึกทริป → ไปตำแหน่งจริงของเครื่องตอนนี้ (ขอตำแหน่งใหม่ ไม่ใช้จุดสุดท้ายของทริปเก่า)
                 @android.annotation.SuppressLint("MissingPermission")
-                fun goToDevice() = com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(context).lastLocation.addOnSuccessListener { loc ->
-                    loc?.let { scope.launch { camera.animate(CameraUpdateFactory.newLatLngZoom(LatLng(it.latitude, it.longitude), 18f), 400) } }
+                fun goToDevice() {
+                    val client = com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(context)
+                    fun move(loc: android.location.Location) { scope.launch { camera.animate(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder().target(LatLng(loc.latitude, loc.longitude)).zoom(18f).bearing(0f).build()), 400) } }
+                    client.getCurrentLocation(com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY, null).addOnSuccessListener { fresh ->
+                        if (fresh != null) move(fresh) else client.lastLocation.addOnSuccessListener { it?.let(::move) }
+                    }
                 }
                 goToDevice()
             }
@@ -1406,10 +1416,10 @@ private fun arrowIcon(): com.google.android.gms.maps.model.BitmapDescriptor {
     return BitmapDescriptorFactory.fromBitmap(bitmap)
 }
 
-private fun chainageIconCached(label: String, above: Boolean): com.google.android.gms.maps.model.BitmapDescriptor =
-    synchronized(chainageIconCache) { chainageIconCache.getOrPut("$label|${if (above) "a" else "b"}") { chainageIcon(label, above) } }
+private fun chainageIconCached(label: String, above: Boolean, red: Boolean = false): com.google.android.gms.maps.model.BitmapDescriptor =
+    synchronized(chainageIconCache) { chainageIconCache.getOrPut("$label|${if (above) "a" else "b"}|${if (red) "r" else "n"}") { chainageIcon(label, above, red) } }
 
-private fun chainageIcon(label: String, above: Boolean): com.google.android.gms.maps.model.BitmapDescriptor {
+private fun chainageIcon(label: String, above: Boolean, red: Boolean = false): com.google.android.gms.maps.model.BitmapDescriptor {
     val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
     paint.textSize = 28f; paint.typeface = android.graphics.Typeface.DEFAULT_BOLD
     val width = (paint.measureText(label) + 30).toInt().coerceAtLeast(140)
@@ -1420,7 +1430,7 @@ private fun chainageIcon(label: String, above: Boolean): com.google.android.gms.
     canvas.drawLine(width / 2f, lineY, width / 2f, if (above) 92f else 2f, paint)
     paint.color = android.graphics.Color.WHITE; canvas.drawRoundRect(2f, if (above) 2f else 42f, width - 2f, if (above) 52f else 92f, 10f, 10f, paint)
     paint.style = android.graphics.Paint.Style.STROKE; paint.color = android.graphics.Color.rgb(30, 101, 170); canvas.drawRoundRect(2f, if (above) 2f else 42f, width - 2f, if (above) 52f else 92f, 10f, 10f, paint)
-    paint.style = android.graphics.Paint.Style.FILL; paint.color = android.graphics.Color.rgb(18, 77, 130)
+    paint.style = android.graphics.Paint.Style.FILL; paint.color = if (red) android.graphics.Color.rgb(214, 40, 40) else android.graphics.Color.rgb(18, 77, 130)
     canvas.drawText(label, 15f, if (above) 36f else 76f, paint)
     return BitmapDescriptorFactory.fromBitmap(bitmap)
 }
@@ -1537,11 +1547,12 @@ private fun HistoryDetailScreen(
     onSaveSegment: (Long, RoadSegment) -> Unit,
     onDeleteSegment: (Long, Long) -> Unit,
     onSaveTripFile: (Long, String) -> Unit,
-    onSaveLabelShifts: (Long, Map<Int, Double>) -> Unit
+    onSaveLabelAdjust: (Long, Map<Int, Double>, Set<Int>) -> Unit
 ) {
     val context = LocalContext.current
     val trip = data.trip
     val labelShifts = remember(trip.labelShifts) { parseLabelShifts(trip.labelShifts) }
+    val labelFlips = remember(trip.labelShifts) { parseLabelFlips(trip.labelShifts) }
     val tripConfig = StartChainageConfig(trip.startChainageMeters, if (trip.chainageDirection == ChainageDirection.RT.name) ChainageDirection.RT else ChainageDirection.LT)
     val points = remember(data.points) { data.points.sortedBy { it.sequence }.map { TrackPoint(it.latitude, it.longitude, it.accuracyMeters, it.timestamp, it.chainageMeters) } }
     val junctions = remember(data.junctions) { data.junctions.map { it.toDomain() } }
@@ -1593,8 +1604,8 @@ private fun HistoryDetailScreen(
                 onDeleteJunction = { onDeleteJunction(trip.id, it) },
                 onJunctionTap = { editJunction = it },
                 onSegmentTap = { seg -> editSegment = seg },
-                labelShifts = labelShifts,
-                onShiftLabel = { key, to -> onSaveLabelShifts(trip.id, if (to == null) labelShifts - key else labelShifts + (key to to)) }
+                labelShifts = labelShifts, labelFlips = labelFlips,
+                onAdjustLabels = { shifts, flips -> onSaveLabelAdjust(trip.id, shifts, flips) }
             )
 
             if (drawMode) DrawToolBar(
@@ -1690,7 +1701,7 @@ private fun HistoryDetailScreen(
             TripReportExporter.share(context, TripReport(
                 trip.startedAt, trip.durationMillis, trip.netDistanceMeters, trip.traveledDistanceMeters,
                 points, tripDisplayName(trip), tripConfig, junctions,
-                roadSegments = segments, selection = sel, labelShifts = labelShifts
+                roadSegments = segments, selection = sel, labelShifts = labelShifts, labelFlips = labelFlips
             ), fmt, preview)
         },
         onDismiss = { exportOpen = false }
@@ -1908,13 +1919,16 @@ private fun HistoryMap(
     onSegmentTap: (RoadSegment) -> Unit = {},
     detailMode: Boolean = false,
     labelShifts: Map<Int, Double> = emptyMap(),
-    /** ลากป้าย กม. (คีย์ = ระยะเดิม) ไปที่ระยะใหม่; null = คืนตำแหน่งเดิม */
-    onShiftLabel: (Int, Double?) -> Unit = { _, _ -> }
+    labelFlips: Set<Int> = emptySet(),
+    /** ปรับป้าย กม. (ลากย้าย/สลับ LT-RT): ส่งค่าทั้งชุดใหม่กลับไปบันทึก */
+    onAdjustLabels: (Map<Int, Double>, Set<Int>) -> Unit = { _, _ -> }
 ) {
     val coordinates = remember(points) { decimatePoints(points).map { LatLng(it.latitude, it.longitude) } }
     val camera = rememberCameraPositionState()
     var mapLoaded by remember { mutableStateOf(false) }
     var pendingAdd by remember { mutableStateOf<LatLng?>(null) }
+    var pushOthers by remember { mutableStateOf(true) } // เลื่อนป้ายอื่นตามอัตโนมัติเมื่อลากไปชน
+    var lastTap by remember { mutableStateOf(0L to -1) } // (เวลา, ป้าย) สำหรับแตะ 2 ครั้ง
     var pendingDeleteJunction by remember { mutableStateOf<JunctionPoint?>(null) }
     val maxChainage = remember(points) { points.maxOfOrNull { it.chainageMeters.toFloat() } ?: 0f }
     val interval = if (detailMode) 100 else 1_000
@@ -1966,23 +1980,33 @@ private fun HistoryMap(
             if (branchDraft.size >= 2) Polyline(points = branchDraft, color = Color(0xFFF2A03D), width = 14f, zIndex = 30f, geodesic = true)
             branchDraft.forEach { Circle(center = it, radius = 1.5, fillColor = Color(0xFFF2A03D), strokeColor = Color.White, strokeWidth = 3f, zIndex = 31f) }
             markers.forEach { marker ->
-                val labelText = chainageLabel(marker.displayMeters, config.direction)
+                val flipped = marker.routeMeters in labelFlips
+                val labelText = chainageLabel(marker.displayMeters, if (flipped) config.direction.opposite() else config.direction)
                 val markerState = remember(marker.point) { MarkerState(LatLng(marker.point.latitude, marker.point.longitude)) }
                 // ปล่อยนิ้วแล้วค่อยดูดเข้าเส้นทาง (แตะค้างที่ป้ายแล้วลาก ใช้ได้เฉพาะโหมดวาด)
                 LaunchedEffect(markerState.dragState) {
                     if (markerState.dragState == DragState.END) {
-                        onShiftLabel(marker.routeMeters, nearestChainageMeters(points, markerState.position.latitude, markerState.position.longitude))
+                        val snapped = nearestChainageMeters(points, markerState.position.latitude, markerState.position.longitude)
+                        onAdjustLabels(shiftWithPush(markers.map { it.routeMeters }, labelShifts, marker.routeMeters, snapped, pushOthers, maxChainage.toDouble()), labelFlips)
                     }
                 }
                 val moved = labelShifts.containsKey(marker.routeMeters)
                 Marker(
                     state = markerState,
                     title = labelText,
-                    snippet = if (drawMode) (if (moved) "แตะที่ข้อความนี้เพื่อคืนตำแหน่งเดิม" else "แตะค้างที่ป้ายแล้วลากไปตามถนน") else null,
+                    snippet = if (drawMode) (if (moved || flipped) "แตะที่ข้อความนี้เพื่อคืนค่าเดิม" else "แตะค้างแล้วลาก · แตะ 2 ครั้งสลับ LT/RT") else null,
                     draggable = drawMode,
-                    icon = remember(labelText) { chainageIconCached(labelText, false) },
+                    icon = remember(labelText, flipped) { chainageIconCached(labelText, false, red = flipped) },
                     anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f),
-                    onInfoWindowClick = { if (moved) onShiftLabel(marker.routeMeters, null) }
+                    onClick = {
+                        // แตะ 2 ครั้งติดกัน (ในโหมดวาด) = สลับ LT/RT
+                        val now = System.currentTimeMillis()
+                        val double = drawMode && lastTap.second == marker.routeMeters && now - lastTap.first < 450
+                        lastTap = now to marker.routeMeters
+                        if (double) { onAdjustLabels(labelShifts, if (flipped) labelFlips - marker.routeMeters else labelFlips + marker.routeMeters); lastTap = 0L to -1 }
+                        double
+                    },
+                    onInfoWindowClick = { if (moved || flipped) onAdjustLabels(labelShifts - marker.routeMeters, labelFlips - marker.routeMeters) }
                 )
             }
             junctions.forEach { junction ->
@@ -1995,7 +2019,17 @@ private fun HistoryMap(
                 )
             }
         }
+        if (drawMode) Surface(
+            Modifier.align(Alignment.TopStart).padding(10.dp).clickable { pushOthers = !pushOthers },
+            shape = RoundedCornerShape(12.dp), color = Color.White.copy(alpha = 0.94f), shadowElevation = 3.dp
+        ) {
+            Row(Modifier.padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(pushOthers, { pushOthers = it })
+                Text("เลื่อนป้ายอื่นตามอัตโนมัติ", style = MaterialTheme.typography.labelLarge)
+            }
+        }
     }
+
     pendingAdd?.let { latLng ->
         AddJunctionDialog(guessJunctionSide(points, latLng.latitude, latLng.longitude), onDismiss = { pendingAdd = null }) { type, side ->
             onAddJunction(JunctionPoint(

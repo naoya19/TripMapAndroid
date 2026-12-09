@@ -6,7 +6,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.patipan.tripmap.TripMapApplication
-import com.patipan.tripmap.tracking.encodeLabelShifts
+import com.patipan.tripmap.tracking.encodeLabelAdjust
 import com.patipan.tripmap.data.JunctionEntity
 import com.patipan.tripmap.data.RoadSegmentEntity
 import com.patipan.tripmap.data.TripEntity
@@ -61,9 +61,9 @@ class TripViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun saveLabelShifts(id: Long, shifts: Map<Int, Double>) {
+    fun saveLabelAdjust(id: Long, shifts: Map<Int, Double>, flips: Set<Int>) {
         viewModelScope.launch {
-            dao.updateLabelShifts(id, encodeLabelShifts(shifts))
+            dao.updateLabelShifts(id, encodeLabelAdjust(shifts, flips))
             refreshSelected(id)
         }
     }

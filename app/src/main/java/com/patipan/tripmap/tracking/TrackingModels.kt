@@ -256,16 +256,51 @@ data class TrackingState(
     val voiceMode: VoiceMode = VoiceMode.THAI
 )
 
-/** ตำแหน่งป้าย กม. ที่ผู้ใช้ลากย้าย: "6000:6040.5;7000:7038" ↔ {6000 → 6040.5} (คีย์ = ระยะตามเส้นทางเดิมของป้าย) */
+/**
+ * ป้าย กม. ที่ผู้ใช้ปรับเอง เก็บเป็นข้อความเดียว: "6000:6040.5;7000:F" — คีย์ = ระยะเดิมของป้าย
+ * ตัวเลข = ลากย้ายไปที่ระยะนั้น, F = สลับ LT/RT (ป้ายหนึ่งมีได้ทั้งสองอย่างเป็นสองรายการ)
+ */
 fun parseLabelShifts(text: String?): Map<Int, Double> =
     text.orEmpty().split(';').mapNotNull {
         val (k, v) = it.split(':').takeIf { p -> p.size == 2 } ?: return@mapNotNull null
         (k.toIntOrNull() ?: return@mapNotNull null) to (v.toDoubleOrNull() ?: return@mapNotNull null)
     }.toMap()
 
-fun encodeLabelShifts(shifts: Map<Int, Double>): String? =
-    shifts.entries.sortedBy { it.key }.joinToString(";") { "${it.key}:${"%.1f".format(java.util.Locale.US, it.value)}" }.ifEmpty { null }
+fun parseLabelFlips(text: String?): Set<Int> =
+    text.orEmpty().split(';').mapNotNull {
+        val p = it.split(':')
+        if (p.size == 2 && p[1] == "F") p[0].toIntOrNull() else null
+    }.toSet()
 
+fun encodeLabelAdjust(shifts: Map<Int, Double>, flips: Set<Int>): String? =
+    (shifts.entries.map { it.key to "%.1f".format(java.util.Locale.US, it.value) } + flips.map { it to "F" })
+        .sortedBy { it.first }.joinToString(";") { "${it.first}:${it.second}" }.ifEmpty { null }
+
+fun encodeLabelShifts(shifts: Map<Int, Double>): String? = encodeLabelAdjust(shifts, emptySet())
+
+fun ChainageDirection.opposite() = if (this == ChainageDirection.LT) ChainageDirection.RT else ChainageDirection.LT
+
+/**
+ * ลากป้าย [key] ไปที่ [newPos]; ถ้า [push] และไปชนป้ายถัดไป/ก่อนหน้า (ตามลำดับ [keys]) ป้ายนั้นจะถูกดันไปด้วย
+ * โดยเว้นระยะเท่าระยะเดิมระหว่างป้าย (เช่น 100 ม.) — ป้ายที่ไม่ถูกชนไม่ขยับ
+ */
+fun shiftWithPush(keys: List<Int>, shifts: Map<Int, Double>, key: Int, newPos: Double, push: Boolean, maxMeters: Double): Map<Int, Double> {
+    val sorted = keys.sorted()
+    val i = sorted.indexOf(key)
+    val result = shifts.toMutableMap()
+    result[key] = newPos.coerceIn(0.0, maxMeters)
+    if (!push || i < 0) return result
+    fun pos(k: Int) = result[k] ?: k.toDouble()
+    for (j in i + 1 until sorted.size) {
+        val gap = (sorted[j] - sorted[j - 1]).toDouble()
+        if (pos(sorted[j]) < pos(sorted[j - 1]) + gap) result[sorted[j]] = (pos(sorted[j - 1]) + gap).coerceAtMost(maxMeters) else break
+    }
+    for (j in i - 1 downTo 0) {
+        val gap = (sorted[j + 1] - sorted[j]).toDouble()
+        if (pos(sorted[j]) > pos(sorted[j + 1]) - gap) result[sorted[j]] = (pos(sorted[j + 1]) - gap).coerceAtLeast(0.0) else break
+    }
+    return result
+}
 
 /** ทิศการเดินทาง (องศา 0–360 จากทิศเหนือ) ดูจากจุดล่าสุดย้อนไปจุดที่ห่าง ≥ [minMeters]; null ถ้ายังขยับไม่พอ */
 fun headingOf(points: List<TrackPoint>, minMeters: Double = 6.0): Float? {

@@ -56,9 +56,10 @@ object DxfExporter {
         roadSegments: List<RoadSegment> = emptyList(),
         options: Options = Options(),
         intervalMeters: Int = 100,
-        labelShifts: Map<Int, Double> = emptyMap()
+        labelShifts: Map<Int, Double> = emptyMap(),
+        labelFlips: Set<Int> = emptySet()
     ): Result {
-        val (writer, zoneLabel) = render(points, junctions, startChainage, roadSegments, options, intervalMeters, labelShifts)
+        val (writer, zoneLabel) = render(points, junctions, startChainage, roadSegments, options, intervalMeters, labelShifts, labelFlips)
         val outDir = File(context.cacheDir, "trip-reports").apply { mkdirs() }
         val outFile = File(outDir, fileName)
         writer.save(outFile)
@@ -73,7 +74,8 @@ object DxfExporter {
         roadSegments: List<RoadSegment> = emptyList(),
         options: Options = Options(),
         intervalMeters: Int = 100,
-        labelShifts: Map<Int, Double> = emptyMap()
+        labelShifts: Map<Int, Double> = emptyMap(),
+        labelFlips: Set<Int> = emptySet()
     ): Pair<DxfWriter, String> {
         require(points.size >= 2) { "ต้องมีอย่างน้อย 2 จุดในเส้นทางถึงจะสร้าง DXF ได้" }
 
@@ -307,7 +309,8 @@ object DxfExporter {
                     writer.writeLine("CHAINAGE_LEADER", anchor.x, anchor.y, textPos.x, textPos.y)
                     writer.writeText(
                         "CHAINAGE_TEXT",
-                        chainageLabel(startChainage.displayMeters(d)),
+                        // ป้ายที่สลับด้านเอง ใส่ LT/RT (ด้านที่สลับแล้ว) ต่อท้าย
+                        chainageLabel(startChainage.displayMeters(d)) + if (d.toInt() in labelFlips) " ${startChainage.direction.opposite().name}" else "",
                         textPos.x, textPos.y
                     )
                     labelIndex++
