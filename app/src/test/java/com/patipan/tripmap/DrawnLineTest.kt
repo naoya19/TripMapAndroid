@@ -20,7 +20,7 @@ class DrawnLineTest {
     @Test fun drawnLineIsPlainPolylineWithoutJunctionLabel() {
         val j = drawnLine(route, listOf(GeoPoint(13.001, 100.0), GeoPoint(13.001, 100.0005)))!!
         val (w, _) = DxfExporter.render(route, listOf(j), StartChainageConfig(), emptyList(), DxfExporter.Options(), 100)
-        val text = java.io.File.createTempFile("d", ".dxf").also { w.save(it) }.readText()
+        val text = java.io.File.createTempFile("drawn", ".dxf").also { w.save(it) }.readText()
         assertTrue(text.contains("DRAWN"))
         assertFalse(text.contains("แยก"))
     }
