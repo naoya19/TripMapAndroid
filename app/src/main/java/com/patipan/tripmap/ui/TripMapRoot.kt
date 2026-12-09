@@ -48,6 +48,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.draw.rotate
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -1025,10 +1027,10 @@ private fun FreehandLayer(camera: CameraPositionState, onPoint: (LatLng) -> Unit
     fun toLatLng(o: androidx.compose.ui.geometry.Offset) = camera.projection?.fromScreenLocation(android.graphics.Point(o.x.toInt(), o.y.toInt()))
     Box(
         Modifier.fillMaxSize()
-            .pointerInput(camera) { androidx.compose.foundation.gestures.detectTapGestures { o -> toLatLng(o)?.let(current) } }
+            .pointerInput(camera) { detectTapGestures { o -> toLatLng(o)?.let(current) } }
             .pointerInput(camera) {
                 var last: androidx.compose.ui.geometry.Offset? = null
-                androidx.compose.foundation.gestures.detectDragGestures(
+                detectDragGestures(
                     onDragStart = { o -> last = o; toLatLng(o)?.let(current) },
                     onDragEnd = { last = null }, onDragCancel = { last = null }
                 ) { change, _ ->
