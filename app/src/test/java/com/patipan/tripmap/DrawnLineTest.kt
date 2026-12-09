@@ -28,4 +28,12 @@ class DrawnLineTest {
         assertTrue(count(with) >= count(without) + 3) // ขอบ 2 ข้าง + เส้นอื่นของถนนที่วาด
         assertFalse(with.contains("แยก"))
     }
+
+    @Test fun drawnLineCrossingMainRoadMergesEdges() {
+        val j = drawnLine(route, listOf(GeoPoint(13.0011, 99.9997), GeoPoint(13.0011, 100.0003)))!!
+        val (w, _) = DxfExporter.render(route, listOf(j), StartChainageConfig(), emptyList(), DxfExporter.Options(), 100)
+        val text = java.io.File.createTempFile("cross", ".dxf").also { w.save(it) }.readText()
+        assertTrue(text.contains("ROAD_EDGE"))
+        assertFalse(text.contains("แยก"))
+    }
 }

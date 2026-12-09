@@ -219,6 +219,12 @@ object DxfExporter {
             val spanBranches = branches.filter {
                 it.chainage >= span.fromMeters && it.chainage <= span.toMeters
             }
+            val spanDrawn = drawnXy.filterIndexed { i, _ ->
+                val c = drawnLines[i].nearestChainageMeters
+                c >= span.fromMeters && (c < span.toMeters || span.toMeters >= maxChain)
+            }
+            val drawnCutters = spanDrawn.flatMap { RoadGeometry.branchPolygons(it, halfCarriage) }
+            val mainCutters = RoadGeometry.branchPolygons(centerLine, halfCarriage)
 
             if (options.includeRoadEdge) {
                 // ── ขอบถนน: ลองผ่าน JTS ก่อน (โค้งมุมสวย แขนแยกรวมกับถนนหลักเป็นรูปเดียว) ──
@@ -228,7 +234,8 @@ object DxfExporter {
                     halfWidth = halfWidth,
                     smoothing = options.cornerSmoothingMeters,
                     capStart = span.fromMeters <= points.minOf { it.chainageMeters } + 0.5,
-                    capEnd = span.toMeters >= maxChain
+                    capEnd = span.toMeters >= maxChain,
+                    drawn = spanDrawn
                 )
 
                 if (chains != null) {
@@ -244,8 +251,8 @@ object DxfExporter {
                             writer.writePolyline(layer, edge.map { doubleArrayOf(it.x, it.y) })
                         }
                     }
-                    spanBranches.forEach { b ->
-                        RoadGeometry.edgeLines(b.centerline, halfWidth).forEach { edge ->
+                    (spanBranches.map { it.centerline } + spanDrawn).forEach { b ->
+                        RoadGeometry.edgeLines(b, halfWidth).forEach { edge ->
                             if (edge.size > 1) {
                                 writer.writePolyline(layer, edge.map { doubleArrayOf(it.x, it.y) })
                             }
@@ -259,7 +266,8 @@ object DxfExporter {
                 RoadGeometry.shoulderEdgeOffsets(carriageway, attrs.shoulderEachSide).forEach { off ->
                     val edge = RoadGeometry.offsetPolyline(centerLine, off)
                     // เส้นไหล่ทางหยุดตรงปากทางแยก ไม่พาดผ่านปากแยกที่ถนนแยกมาบรรจบ
-                    val cutters = spanBranches.flatMap { RoadGeometry.branchPolygons(it.centerline, halfWidth) }
+                    val cutters = spanBranches.flatMap { RoadGeometry.branchPolygons(it.centerline, halfWidth) } +
+                        spanDrawn.flatMap { RoadGeometry.branchPolygons(it, halfWidth) }
                     if (edge.size > 1) RoadGeometry.cutLines(edge, cutters).forEach { piece ->
                         if (piece.size > 1) writer.writePolyline("SHOULDER_EDGE", piece.map { doubleArrayOf(it.x, it.y) })
                     }
@@ -270,27 +278,24 @@ object DxfExporter {
             if (options.includeLaneDivider && (attrs.lanes ?: 0) >= 2) {
                 RoadGeometry.laneDividerOffsets(attrs.lanes ?: 2, carriageway).forEach { off ->
                     val line = RoadGeometry.offsetPolyline(centerLine, off)
-                    if (line.size > 1) {
+                    if (line.size > 1) RoadGeometry.cutLines(line, drawnCutters).forEach { piece ->
+                        if (piece.size < 2) return@forEach
                         // แก้แล้ว — เดิมใช้ `layer` (= ชั้นของช่วงถนน เช่น ROAD_SEG_01) ทำให้เส้นแบ่งเลน
                         // ไปรวมกับเส้นขอบถนนในชั้นเดียวกัน (สีเดียวกัน) ทั้งที่ประกาศชั้น "LANE_DIVIDER"
                         // ไว้ในตาราง layer แล้วแต่ไม่เคยถูกใช้จริงเลยสักที่
-                        writer.writePolyline("LANE_DIVIDER", line.map { doubleArrayOf(it.x, it.y) }, linetype = "DASHED")
+                        writer.writePolyline("LANE_DIVIDER", piece.map { doubleArrayOf(it.x, it.y) }, linetype = "DASHED")
                     }
                 }
             }
 
-            // ── เส้นที่ผู้ใช้ลากวาด: เป็นถนนอิสระตามมือ (ขอบ/ไหล่/เส้นแบ่งเลน/กึ่งกลาง) ใช้ค่าถนนของช่วงที่เส้นเริ่ม ──
-            drawnXy.filterIndexed { i, _ ->
-                val c = drawnLines[i].nearestChainageMeters
-                c >= span.fromMeters && (c < span.toMeters || span.toMeters >= maxChain)
-            }.forEach { d ->
-                fun write(l: String, pts: List<RoadGeometry.Pt>, lt: String? = null) {
-                    if (pts.size > 1) writer.writePolyline(l, pts.map { doubleArrayOf(it.x, it.y) }, linetype = lt)
-                }
-                if (options.includeRoadEdge) {
-                    (RoadGeometry.roadEdges(d, emptyList(), halfWidth, options.cornerSmoothingMeters, true, true)
-                        ?: RoadGeometry.edgeLines(d, halfWidth)).forEach { write(layer, it) }
-                    if (attrs.shoulderEachSide > 0) RoadGeometry.shoulderEdgeOffsets(carriageway, attrs.shoulderEachSide)
+            // ── เส้นที่ผู้ใช้ลากวาด: ขอบรวมกับถนนหลักข้างบนแล้ว ที่นี่ลงไหล่/เส้นแบ่งเลน/กึ่งกลาง (เว้นตรงที่ซ้อนผิวถนนหลัก) ──
+            spanDrawn.forEach { d ->
+                fun write(l: String, pts: List<RoadGeometry.Pt>, lt: String? = null) =
+                    RoadGeometry.cutLines(pts, mainCutters).forEach { piece ->
+                        if (piece.size > 1) writer.writePolyline(l, piece.map { doubleArrayOf(it.x, it.y) }, linetype = lt)
+                    }
+                if (options.includeRoadEdge && attrs.shoulderEachSide > 0) {
+                    RoadGeometry.shoulderEdgeOffsets(carriageway, attrs.shoulderEachSide)
                         .forEach { write("SHOULDER_EDGE", RoadGeometry.offsetPolyline(d, it)) }
                 }
                 if (options.includeLaneDivider && (attrs.lanes ?: 0) >= 2) {

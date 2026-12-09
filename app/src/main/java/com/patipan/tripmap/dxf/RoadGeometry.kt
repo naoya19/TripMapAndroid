@@ -208,10 +208,13 @@ object RoadGeometry {
         halfWidth: Double,
         smoothing: Double,
         capStart: Boolean,
-        capEnd: Boolean
+        capEnd: Boolean,
+        drawn: List<List<Pt>> = emptyList()
     ): List<List<Pt>>? {
         val polygons = buildList {
             add(roadPolygon(centerLine, halfWidth))
+            // ถนนที่ผู้ใช้ลากวาด: รวมผิวกับถนนหลักตรงที่ซ้อนกัน (เป็นทางแยก) ที่เหลือเป็นถนนอิสระ
+            drawn.forEach { b -> addAll(branchPolygons(b, halfWidth)) }
             branches.forEach { b ->
                 val polys = branchPolygons(b, halfWidth)
                 if (polys.isNotEmpty()) addAll(polys) else add(roadPolygon(b, halfWidth))
@@ -222,6 +225,10 @@ object RoadGeometry {
             if (capStart) add(centerLine.first())
             if (capEnd) add(centerLine.last())
             branches.forEach { add(it.last()) }
+            // ปลายถนนที่วาดปิดขอบเฉพาะปลายที่อยู่นอกผิวถนนหลัก (ปลายที่จมในถนนหลักห้ามตัดขอบถนนหลัก)
+            drawn.forEach { b ->
+                listOf(b.first(), b.last()).forEach { if (distToPolyline(centerLine, it) > halfWidth + 0.5) add(it) }
+            }
         }
         // ขอบปิดปลายอยู่ห่างจากจุดปลายไม่เกินครึ่งความกว้าง ตัดแค่นั้นพอ ไม่กินถนนที่เหลือ
         val chains = trimCaps(surface, freeEnds, halfWidth + 1.5)
@@ -241,6 +248,19 @@ object RoadGeometry {
         val left = offsetPolyline(points, halfWidth)
         val right = offsetPolyline(points, -halfWidth)
         return listOf(left, right)
+    }
+
+    /** ระยะจากจุด [p] ถึงเส้น [line] วัดตามช่วงเส้น */
+    fun distToPolyline(line: List<Pt>, p: Pt): Double {
+        var best = Double.MAX_VALUE
+        for (i in 0 until line.size - 1) {
+            val a = line[i]; val b = line[i + 1]
+            val dx = b.x - a.x; val dy = b.y - a.y
+            val len2 = dx * dx + dy * dy
+            val t = if (len2 < 1e-12) 0.0 else (((p.x - a.x) * dx + (p.y - a.y) * dy) / len2).coerceIn(0.0, 1.0)
+            best = minOf(best, hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy)))
+        }
+        return best
     }
 
     /** จุด+ทิศทาง (tangent หนึ่งหน่วย) ของจุดบนเส้นทางที่ใกล้ [target] ที่สุด */
