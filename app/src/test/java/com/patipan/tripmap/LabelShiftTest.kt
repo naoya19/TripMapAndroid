@@ -33,7 +33,7 @@ class LabelPushTest {
         val r = com.patipan.tripmap.tracking.shiftWithPush(keys, emptyMap(), 2000, 3200.0, true, 9000.0)
         assertEquals(3200.0, r[2000]!!, 0.01)
         assertEquals(4200.0, r[3000]!!, 0.01)
-        assertEquals(null, r[4000]) // 4000 อยู่ห่างพอแล้ว ไม่ต้องขยับ
+        assertEquals(5200.0, r[4000]!!, 0.01) // 3000 ถูกดันไป 4200 เลยป้าย 4000 → ดันต่อเป็นทอด
     }
 
     @Test fun pushesPreviousLabels() {

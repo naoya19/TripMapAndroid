@@ -281,7 +281,7 @@ fun encodeLabelShifts(shifts: Map<Int, Double>): String? = encodeLabelAdjust(shi
 fun ChainageDirection.opposite() = if (this == ChainageDirection.LT) ChainageDirection.RT else ChainageDirection.LT
 
 /**
- * ลากป้าย [key] ไปที่ [newPos]; ถ้า [push] และไปชนป้ายถัดไป/ก่อนหน้า (ตามลำดับ [keys]) ป้ายนั้นจะถูกดันไปด้วย
+ * ลากป้าย [key] ไปที่ [newPos]; ถ้า [push] และลากเลยป้ายถัดไป/ก่อนหน้า (ตามลำดับ [keys]) ป้ายนั้นจะถูกดันไปด้วย
  * โดยเว้นระยะเท่าระยะเดิมระหว่างป้าย (เช่น 100 ม.) — ป้ายที่ไม่ถูกชนไม่ขยับ
  */
 fun shiftWithPush(keys: List<Int>, shifts: Map<Int, Double>, key: Int, newPos: Double, push: Boolean, maxMeters: Double): Map<Int, Double> {
@@ -293,11 +293,11 @@ fun shiftWithPush(keys: List<Int>, shifts: Map<Int, Double>, key: Int, newPos: D
     fun pos(k: Int) = result[k] ?: k.toDouble()
     for (j in i + 1 until sorted.size) {
         val gap = (sorted[j] - sorted[j - 1]).toDouble()
-        if (pos(sorted[j]) < pos(sorted[j - 1]) + gap) result[sorted[j]] = (pos(sorted[j - 1]) + gap).coerceAtMost(maxMeters) else break
+        if (pos(sorted[j]) <= pos(sorted[j - 1])) result[sorted[j]] = (pos(sorted[j - 1]) + gap).coerceAtMost(maxMeters) else break
     }
     for (j in i - 1 downTo 0) {
         val gap = (sorted[j + 1] - sorted[j]).toDouble()
-        if (pos(sorted[j]) > pos(sorted[j + 1]) - gap) result[sorted[j]] = (pos(sorted[j + 1]) - gap).coerceAtLeast(0.0) else break
+        if (pos(sorted[j]) >= pos(sorted[j + 1])) result[sorted[j]] = (pos(sorted[j + 1]) - gap).coerceAtLeast(0.0) else break
     }
     return result
 }
