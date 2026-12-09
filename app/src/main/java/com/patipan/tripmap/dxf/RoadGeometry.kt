@@ -221,8 +221,7 @@ object RoadGeometry {
         val freeEnds = buildList {
             if (capStart) add(centerLine.first())
             if (capEnd) add(centerLine.last())
-            // ปลายแขนที่ลากไปชนถนนหลัก (จุดเชื่อม) ไม่ใช่ปลายเปิด — ห้ามตัดขอบถนนหลักตรงนั้น
-            branches.forEach { if (distToPolyline(centerLine, it.last()) > 1.5) add(it.last()) }
+            branches.forEach { add(it.last()) }
         }
         // ขอบปิดปลายอยู่ห่างจากจุดปลายไม่เกินครึ่งความกว้าง ตัดแค่นั้นพอ ไม่กินถนนที่เหลือ
         val chains = trimCaps(surface, freeEnds, halfWidth + 1.5)
@@ -242,19 +241,6 @@ object RoadGeometry {
         val left = offsetPolyline(points, halfWidth)
         val right = offsetPolyline(points, -halfWidth)
         return listOf(left, right)
-    }
-
-    /** ระยะจากจุด [p] ถึงเส้น [line] วัดตามช่วงเส้น (ไม่ใช่แค่จุดยอด) */
-    fun distToPolyline(line: List<Pt>, p: Pt): Double {
-        var best = Double.MAX_VALUE
-        for (i in 0 until line.size - 1) {
-            val a = line[i]; val b = line[i + 1]
-            val dx = b.x - a.x; val dy = b.y - a.y
-            val len2 = dx * dx + dy * dy
-            val t = if (len2 < 1e-12) 0.0 else (((p.x - a.x) * dx + (p.y - a.y) * dy) / len2).coerceIn(0.0, 1.0)
-            best = min(best, hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy)))
-        }
-        return best
     }
 
     /** จุด+ทิศทาง (tangent หนึ่งหน่วย) ของจุดบนเส้นทางที่ใกล้ [target] ที่สุด */
