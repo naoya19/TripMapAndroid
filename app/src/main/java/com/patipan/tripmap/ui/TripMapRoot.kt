@@ -48,6 +48,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -152,6 +153,7 @@ private fun TripScreen(
     var detailMode by remember { mutableStateOf(false) }
     // ความสูงของแผงด้านล่างทั้งหมด — ปุ่มบนแผนที่ลอยอยู่เหนือแผงพอดี ไม่ชนขอบ ไม่ถูกบัง
     var bottomStack by remember { mutableStateOf(0.dp) }
+    var hudHeight by remember { mutableStateOf(0.dp) }
     val density = LocalDensity.current
     var lastVoice by remember { mutableStateOf(VoiceMode.THAI) } // โหมดที่จะกลับไปเมื่อเปิดเสียงอีกครั้ง
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -189,6 +191,7 @@ private fun TripScreen(
             branchTool = layerState.drawMode,
             layerState = layerState,
             bottomInset = bottomStack,
+            topInset = hudHeight,
             detailMode = detailMode,
             branchDraft = branchDraft,
             onMapTap = { latLng -> branchDraft = branchDraft + latLng },
@@ -199,7 +202,7 @@ private fun TripScreen(
         )
 
         Column(
-            Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
+            Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp).onGloballyPositioned { hudHeight = with(density) { it.size.height.toDp() } },
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1014,6 +1017,62 @@ private fun MapsDiagnosticsDialog(context: Context, onDismiss: () -> Unit) {
     )
 }
 
+/** ชั้นโปร่งใสทับแผนที่ตอนล็อก: ลากนิ้ววาดเส้นต่อเนื่องได้ (แตะ = เพิ่มจุดเดียว) */
+@Composable
+private fun FreehandLayer(camera: CameraPositionState, onPoint: (LatLng) -> Unit) {
+    val current by rememberUpdatedState(onPoint)
+    val minStepPx = with(LocalDensity.current) { 10.dp.toPx() }
+    fun toLatLng(o: androidx.compose.ui.geometry.Offset) = camera.projection?.fromScreenLocation(android.graphics.Point(o.x.toInt(), o.y.toInt()))
+    Box(
+        Modifier.fillMaxSize()
+            .pointerInput(camera) { androidx.compose.foundation.gestures.detectTapGestures { o -> toLatLng(o)?.let(current) } }
+            .pointerInput(camera) {
+                var last: androidx.compose.ui.geometry.Offset? = null
+                androidx.compose.foundation.gestures.detectDragGestures(
+                    onDragStart = { o -> last = o; toLatLng(o)?.let(current) },
+                    onDragEnd = { last = null }, onDragCancel = { last = null }
+                ) { change, _ ->
+                    change.consume()
+                    val l = last
+                    if (l == null || (change.position - l).getDistance() >= minStepPx) { last = change.position; toLatLng(change.position)?.let(current) }
+                }
+            }
+    )
+}
+
+/** ปุ่มแม่กุญแจ: ล็อกแผนที่ไม่ให้ขยับ เพื่อใช้นิ้วลากวาดทางแยก */
+@Composable
+private fun MapLockButton(locked: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (locked) Surface(shape = RoundedCornerShape(12.dp), color = Color.White.copy(alpha = 0.94f), shadowElevation = 3.dp) {
+            Text("ล็อกแล้ว · ลากนิ้ววาดทางแยก", Modifier.padding(horizontal = 10.dp, vertical = 6.dp), style = MaterialTheme.typography.labelLarge, color = Color(0xFFD32F2F))
+        }
+        FloatingActionButton(onClick = onToggle, modifier = Modifier.size(48.dp), containerColor = if (locked) Color(0xFFD32F2F) else Color.White) {
+            Icon(if (locked) Icons.Default.Lock else Icons.Default.LockOpen, if (locked) "ปลดล็อกแผนที่" else "ล็อกแผนที่", tint = if (locked) Color.White else Color(0xFF2C2C2B))
+        }
+    }
+}
+
+/** เลือกด้านของป้าย กม. — LT ใช้สีเดิม, RT เป็นสีแดง */
+@Composable
+private fun LabelSideDialog(label: String, current: ChainageDirection, moved: Boolean, onPick: (ChainageDirection) -> Unit, onResetPosition: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(label) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("เลือกด้านของป้าย", style = MaterialTheme.typography.bodyMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FilterChip(current == ChainageDirection.LT, { onPick(ChainageDirection.LT) }, label = { Text("LT", fontWeight = FontWeight.Bold) })
+                    FilterChip(current == ChainageDirection.RT, { onPick(ChainageDirection.RT) }, label = { Text("RT", fontWeight = FontWeight.Bold, color = Color(0xFFD62828)) })
+                }
+                if (moved) TextButton(onResetPosition) { Text("คืนตำแหน่งป้ายเดิม") }
+            }
+        },
+        confirmButton = { TextButton(onDismiss) { Text("ปิด") } }
+    )
+}
+
 /** แถบปุ่มทรงแคปซูลด้านล่าง (แบบ Google Maps) */
 @Composable
 private fun PillBar(content: @Composable RowScope.() -> Unit) {
@@ -1072,6 +1131,7 @@ private fun RealtimeMap(
     branchTool: Boolean = false,
     layerState: MapLayerState = MapLayerState(),
     bottomInset: Dp = 12.dp,
+    topInset: Dp = 0.dp,
     detailMode: Boolean = false,
     branchDraft: List<LatLng> = emptyList(),
     onMapTap: (LatLng) -> Unit = {},
@@ -1086,6 +1146,9 @@ private fun RealtimeMap(
     var mapLoaded by remember { mutableStateOf(false) }
     var follow by remember { mutableStateOf(true) }
     var headingUp by remember { mutableStateOf(true) }
+    var locked by remember { mutableStateOf(false) } // ล็อกแผนที่ในโหมดวาด
+    LaunchedEffect(drawMode) { if (!drawMode) locked = false }
+    LaunchedEffect(locked) { if (locked) follow = false }
     // ปุ่มรีเซ็ต: ซ่อนเส้นน้ำเงินที่ผ่านมา (ข้อมูลทริปยังอยู่ครบสำหรับบันทึก/export); เริ่มทริปใหม่ → รีเซ็ตเอง
     var trailFrom by remember(points.firstOrNull()?.timestamp) { mutableIntStateOf(0) }
     val trailCoordinates = remember(points, trailFrom) { decimatePoints(points.drop(trailFrom.coerceAtMost(points.size))).map { LatLng(it.latitude, it.longitude) } }
@@ -1129,7 +1192,7 @@ private fun RealtimeMap(
             modifier = Modifier.fillMaxSize(),
             cameraPositionState = camera,
             properties = MapProperties(isMyLocationEnabled = locationGranted),
-            uiSettings = MapUiSettings(myLocationButtonEnabled = false, zoomControlsEnabled = false),
+            uiSettings = MapUiSettings(myLocationButtonEnabled = false, zoomControlsEnabled = false, scrollGesturesEnabled = !locked, zoomGesturesEnabled = !locked, rotationGesturesEnabled = !locked, tiltGesturesEnabled = !locked),
             onMapLoaded = { mapLoaded = true },
             onMapClick = { latLng -> if (drawMode) onMapTap(latLng) else follow = false },
             onMapLongClick = { latLng -> pendingJunctionLatLng = latLng }
@@ -1192,6 +1255,8 @@ private fun RealtimeMap(
             }
         }
 
+        if (drawMode && locked) FreehandLayer(camera) { onMapTap(it) }
+        if (drawMode) MapLockButton(locked, { locked = !locked }, Modifier.align(Alignment.TopEnd).padding(top = topInset + 8.dp, end = 12.dp))
         // ปุ่มลอยมุมขวาล่าง เหนือแผงด้านล่างพอดี (bottomInset วัดจากความสูงจริง) ขนาดเท่ากันทั้ง 3 ปุ่ม
         val northUp = camera.position.bearing.let { it < 1f || it > 359f }
         fun recenter() {
@@ -1927,7 +1992,9 @@ private fun HistoryMap(
     var mapLoaded by remember { mutableStateOf(false) }
     var pendingAdd by remember { mutableStateOf<LatLng?>(null) }
     var pushOthers by remember { mutableStateOf(true) } // เลื่อนป้ายอื่นตามอัตโนมัติเมื่อลากไปชน
-    var lastTap by remember { mutableStateOf(0L to -1) } // (เวลา, ป้าย) สำหรับแตะ 2 ครั้ง
+    var sideDialog by remember { mutableStateOf<ChainageMarker?>(null) } // ป๊อปอัปเลือก LT/RT
+    var locked by remember { mutableStateOf(false) }
+    LaunchedEffect(drawMode) { if (!drawMode) locked = false }
     var pendingDeleteJunction by remember { mutableStateOf<JunctionPoint?>(null) }
     val maxChainage = remember(points) { points.maxOfOrNull { it.chainageMeters.toFloat() } ?: 0f }
     val interval = if (detailMode) 100 else 1_000
@@ -1953,6 +2020,7 @@ private fun HistoryMap(
         GoogleMap(
             Modifier.fillMaxSize(),
             cameraPositionState = camera,
+            uiSettings = MapUiSettings(scrollGesturesEnabled = !locked, zoomGesturesEnabled = !locked, rotationGesturesEnabled = !locked, tiltGesturesEnabled = !locked),
             onMapLoaded = { mapLoaded = true },
             onMapClick = { latLng -> if (drawMode) onMapTap(latLng) },
             onMapLongClick = { pendingAdd = it }
@@ -1980,31 +2048,38 @@ private fun HistoryMap(
             branchDraft.forEach { Circle(center = it, radius = 1.5, fillColor = Color(0xFFF2A03D), strokeColor = Color.White, strokeWidth = 3f, zIndex = 31f) }
             markers.forEach { marker ->
                 val flipped = marker.routeMeters in labelFlips
-                val labelText = chainageLabel(marker.displayMeters, if (flipped) config.direction.opposite() else config.direction)
+                val side = if (flipped) config.direction.opposite() else config.direction
+                val labelText = chainageLabel(marker.displayMeters, side)
                 val markerState = remember(marker.point) { MarkerState(LatLng(marker.point.latitude, marker.point.longitude)) }
-                // ปล่อยนิ้วแล้วค่อยดูดเข้าเส้นทาง (แตะค้างที่ป้ายแล้วลาก ใช้ได้เฉพาะโหมดวาด)
+                var dragFrom by remember(marker.point) { mutableStateOf<LatLng?>(null) }
+                // แตะค้างที่ป้าย: ลากไปตามถนน = ย้ายป้าย (ดูดเข้าเส้นทางตอนปล่อย) / ปล่อยโดยไม่ลาก = เด้งป๊อปอัปเลือก LT/RT
                 LaunchedEffect(markerState.dragState) {
-                    if (markerState.dragState == DragState.END) {
-                        val snapped = nearestChainageMeters(points, markerState.position.latitude, markerState.position.longitude)
-                        onAdjustLabels(shiftWithPush(markers.map { it.routeMeters }, labelShifts, marker.routeMeters, snapped, pushOthers, maxChainage.toDouble()), labelFlips)
+                    when (markerState.dragState) {
+                        DragState.START -> dragFrom = markerState.position
+                        DragState.END -> {
+                            val from = dragFrom; dragFrom = null
+                            val proj = camera.projection
+                            val movedFar = if (from != null && proj != null) {
+                                val a = proj.toScreenLocation(from); val b = proj.toScreenLocation(markerState.position)
+                                Math.hypot((a.x - b.x).toDouble(), (a.y - b.y).toDouble()) > 24.0
+                            } else true
+                            if (!movedFar && from != null) { markerState.position = from; sideDialog = marker }
+                            else {
+                                val snapped = nearestChainageMeters(points, markerState.position.latitude, markerState.position.longitude)
+                                onAdjustLabels(shiftWithPush(markers.map { it.routeMeters }, labelShifts, marker.routeMeters, snapped, pushOthers, maxChainage.toDouble()), labelFlips)
+                            }
+                        }
+                        else -> {}
                     }
                 }
                 val moved = labelShifts.containsKey(marker.routeMeters)
                 Marker(
                     state = markerState,
                     title = labelText,
-                    snippet = if (drawMode) (if (moved || flipped) "แตะที่ข้อความนี้เพื่อคืนค่าเดิม" else "แตะค้างแล้วลาก · แตะ 2 ครั้งสลับ LT/RT") else null,
+                    snippet = if (drawMode) "แตะค้างแล้วลาก = ย้ายป้าย · แตะค้างแล้วปล่อย = เลือก LT/RT" else null,
                     draggable = drawMode,
-                    icon = remember(labelText, flipped) { chainageIconCached(labelText, false, red = flipped) },
+                    icon = remember(labelText, side) { chainageIconCached(labelText, false, red = side == ChainageDirection.RT) },
                     anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f),
-                    onClick = {
-                        // แตะ 2 ครั้งติดกัน (ในโหมดวาด) = สลับ LT/RT
-                        val now = System.currentTimeMillis()
-                        val double = drawMode && lastTap.second == marker.routeMeters && now - lastTap.first < 450
-                        lastTap = now to marker.routeMeters
-                        if (double) { onAdjustLabels(labelShifts, if (flipped) labelFlips - marker.routeMeters else labelFlips + marker.routeMeters); lastTap = 0L to -1 }
-                        double
-                    },
                     onInfoWindowClick = { if (moved || flipped) onAdjustLabels(labelShifts - marker.routeMeters, labelFlips - marker.routeMeters) }
                 )
             }
@@ -2018,6 +2093,8 @@ private fun HistoryMap(
                 )
             }
         }
+        if (drawMode && locked) FreehandLayer(camera) { onMapTap(it) }
+        if (drawMode) MapLockButton(locked, { locked = !locked }, Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 12.dp))
         if (drawMode) Surface(
             Modifier.align(Alignment.TopStart).padding(10.dp).clickable { pushOthers = !pushOthers },
             shape = RoundedCornerShape(12.dp), color = Color.White.copy(alpha = 0.94f), shadowElevation = 3.dp
@@ -2029,6 +2106,20 @@ private fun HistoryMap(
         }
     }
 
+    sideDialog?.let { m ->
+        val flipped = m.routeMeters in labelFlips
+        LabelSideDialog(
+            label = chainageLabel(m.displayMeters),
+            current = if (flipped) config.direction.opposite() else config.direction,
+            moved = labelShifts.containsKey(m.routeMeters),
+            onPick = { dir ->
+                onAdjustLabels(labelShifts, if (dir != config.direction) labelFlips + m.routeMeters else labelFlips - m.routeMeters)
+                sideDialog = null
+            },
+            onResetPosition = { onAdjustLabels(labelShifts - m.routeMeters, labelFlips); sideDialog = null },
+            onDismiss = { sideDialog = null }
+        )
+    }
     pendingAdd?.let { latLng ->
         AddJunctionDialog(guessJunctionSide(points, latLng.latitude, latLng.longitude), onDismiss = { pendingAdd = null }) { type, side ->
             onAddJunction(JunctionPoint(
