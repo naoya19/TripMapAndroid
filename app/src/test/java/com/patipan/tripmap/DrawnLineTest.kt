@@ -36,4 +36,15 @@ class DrawnLineTest {
         assertTrue(text.contains("ROAD_EDGE"))
         assertFalse(text.contains("แยก"))
     }
+
+    @Test fun crossingRoadEdgesAreCutAtTheIntersection() {
+        fun edgeCount(js: List<JunctionPoint>): Int {
+            val (w, _) = DxfExporter.render(route, js, StartChainageConfig(), emptyList(), DxfExporter.Options(), 100)
+            val t = java.io.File.createTempFile("edge", ".dxf").also { w.save(it) }.readText()
+            return Regex("POLYLINE").findAll(t).count()
+        }
+        val cross = drawnLine(route, listOf(GeoPoint(13.0011, 99.9997), GeoPoint(13.0011, 100.0003)))!!
+        // ขอบถนนหลัก 2 เส้นถูกตัดเป็นช่วงเพิ่ม + ขอบถนนที่วาดถูกตัดเป็น 4 ช่วง: ต้องมากกว่าไม่มีเส้นวาดชัดเจน
+        assertTrue(edgeCount(listOf(cross)) >= edgeCount(emptyList()) + 4)
+    }
 }

@@ -148,6 +148,7 @@ private fun TripScreen(
     var panelOpen by remember { mutableStateOf(false) }
     var layersOpen by remember { mutableStateOf(false) }
     var editJunction by remember { mutableStateOf<JunctionPoint?>(null) }
+    var deleteDrawn by remember { mutableStateOf<JunctionPoint?>(null) }
     var editSegment by remember { mutableStateOf<RoadSegment?>(null) }
     var branchDraft by remember { mutableStateOf<List<LatLng>>(emptyList()) }
     var layerState by remember { mutableStateOf(MapLayerState()) }
@@ -197,7 +198,7 @@ private fun TripScreen(
             detailMode = detailMode,
             branchDraft = branchDraft,
             onMapTap = { latLng -> branchDraft = branchDraft + latLng },
-            onJunctionTap = { editJunction = it },
+            onJunctionTap = { if (it.type == JunctionType.DRAWN) deleteDrawn = it else editJunction = it },
             onAddJunction = TrackingBus::addJunction,
             onRemoveJunction = TrackingBus::removeJunction,
             onSegmentTap = { seg -> editSegment = seg }
@@ -273,6 +274,9 @@ private fun TripScreen(
         }
     }
 
+    deleteDrawn?.let { j ->
+        DeleteJunctionDialog(j, { deleteDrawn = null }, { TrackingBus.removeJunction(j.id); deleteDrawn = null })
+    }
     editJunction?.let { j ->
         JunctionEditDialog(
             junction = j, segments = state.roadSegments,
@@ -1234,7 +1238,8 @@ private fun RealtimeMap(
                     zIndex = 15f
                 )
             }
-            if (layerState.showJunctions) junctions.filter { it.type != JunctionType.DRAWN }.forEach { junction ->
+            if (layerState.showJunctions) junctions.forEach { junction ->
+                if (junction.type == JunctionType.DRAWN) { DrawnLineMarker(junction, onJunctionTap); return@forEach }
                 val attrs = junction.effective(roadSegments)
                 Marker(
                     state = remember(junction.id) { MarkerState(LatLng(junction.latitude, junction.longitude)) },
@@ -1328,11 +1333,25 @@ private fun RealtimeMap(
 }
 
 @Composable
+/** หมุดกลางเส้นที่ผู้ใช้ลากวาด — แตะเพื่อลบ (เส้นที่วาดไม่ใช่ทางแยกจึงไม่มีหมุดทางแยก) */
+@Composable
+private fun DrawnLineMarker(junction: JunctionPoint, onTap: (JunctionPoint) -> Unit) {
+    val a = junction.path.first(); val b = junction.path.last()
+    Marker(
+        state = remember(junction.id) { MarkerState(LatLng((a.lat + b.lat) / 2, (a.lng + b.lng) / 2)) },
+        title = "เส้นที่วาด", snippet = "แตะเพื่อลบ",
+        icon = BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_CYAN),
+        zIndex = 17f,
+        onClick = { onTap(junction); true }
+    )
+}
+
+@Composable
 private fun DeleteJunctionDialog(junction: JunctionPoint, onDismiss: () -> Unit, onConfirm: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
-        title = { Text("ลบจุดทางแยกนี้ใช่ไหม") },
+        title = { Text(if (junction.type == JunctionType.DRAWN) "ลบเส้นที่วาดนี้ใช่ไหม" else "ลบจุดทางแยกนี้ใช่ไหม") },
         text = { Text("${junctionLabel(junction)} — ${if (junction.source == JunctionSource.OSM) "ดึงมาจาก OSM" else "ระบุเอง"}") },
         confirmButton = { TextButton(onConfirm) { Text("ลบ", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onDismiss) { Text("ยกเลิก") } }
@@ -1629,6 +1648,7 @@ private fun HistoryDetailScreen(
     var deleteOpen by remember(trip.id) { mutableStateOf(false) }
     var exportOpen by remember(trip.id) { mutableStateOf(false) }
     var editJunction by remember { mutableStateOf<JunctionPoint?>(null) }
+    var deleteDrawn by remember { mutableStateOf<JunctionPoint?>(null) }
     var editSegment by remember { mutableStateOf<RoadSegment?>(null) }
     var showSegments by remember { mutableStateOf(true) }
 
@@ -1668,7 +1688,7 @@ private fun HistoryDetailScreen(
                 onMapTap = { latLng -> branchDraft = branchDraft + latLng },
                 onAddJunction = { onAddJunction(trip.id, it) },
                 onDeleteJunction = { onDeleteJunction(trip.id, it) },
-                onJunctionTap = { editJunction = it },
+                onJunctionTap = { if (it.type == JunctionType.DRAWN) deleteDrawn = it else editJunction = it },
                 onSegmentTap = { seg -> editSegment = seg },
                 labelShifts = labelShifts, labelFlips = labelFlips,
                 onAdjustLabels = { shifts, flips -> onSaveLabelAdjust(trip.id, shifts, flips) }
@@ -1773,6 +1793,9 @@ private fun HistoryDetailScreen(
         onDismiss = { exportOpen = false }
     )
 
+    deleteDrawn?.let { j ->
+        DeleteJunctionDialog(j, { deleteDrawn = null }, { onDeleteJunction(trip.id, j.id); deleteDrawn = null })
+    }
     editJunction?.let { j ->
         JunctionEditDialog(
             junction = j, segments = segments,
@@ -2085,7 +2108,8 @@ private fun HistoryMap(
                     onInfoWindowClick = { if (moved || flipped) onAdjustLabels(labelShifts - marker.routeMeters, labelFlips - marker.routeMeters) }
                 )
             }
-            junctions.filter { it.type != JunctionType.DRAWN }.forEach { junction ->
+            junctions.forEach { junction ->
+                if (junction.type == JunctionType.DRAWN) { DrawnLineMarker(junction, onJunctionTap); return@forEach }
                 Marker(
                     state = remember(junction.id) { MarkerState(LatLng(junction.latitude, junction.longitude)) },
                     title = junctionLabel(junction),
