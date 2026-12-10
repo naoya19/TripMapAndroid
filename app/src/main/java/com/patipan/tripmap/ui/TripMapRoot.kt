@@ -1332,7 +1332,6 @@ private fun RealtimeMap(
     }
 }
 
-@Composable
 /** หมุดกลางเส้นที่ผู้ใช้ลากวาด — แตะเพื่อลบ (เส้นที่วาดไม่ใช่ทางแยกจึงไม่มีหมุดทางแยก) */
 @Composable
 private fun DrawnLineMarker(junction: JunctionPoint, onTap: (JunctionPoint) -> Unit) {
