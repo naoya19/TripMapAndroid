@@ -1310,6 +1310,31 @@ private fun RealtimeMap(
     }
 }
 
+/** หมุดกลางเส้นที่ผู้ใช้ลากวาด — แตะเพื่อลบ (เส้นที่วาดไม่ใช่ทางแยกจึงไม่มีหมุดทางแยก) */
+@Composable
+private fun DrawnLineMarker(junction: JunctionPoint, onTap: (JunctionPoint) -> Unit) {
+    val a = junction.path.first(); val b = junction.path.last()
+    Marker(
+        state = remember(junction.id) { MarkerState(LatLng((a.lat + b.lat) / 2, (a.lng + b.lng) / 2)) },
+        title = "เส้นที่วาด", snippet = "แตะเพื่อลบ",
+        icon = BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_CYAN),
+        zIndex = 17f,
+        onClick = { onTap(junction); true }
+    )
+}
+
+@Composable
+private fun DeleteJunctionDialog(junction: JunctionPoint, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
+        title = { Text(if (junction.type == JunctionType.DRAWN) "ลบเส้นที่วาดนี้ใช่ไหม" else "ลบจุดทางแยกนี้ใช่ไหม") },
+        text = { Text("${junctionLabel(junction)} — ${if (junction.source == JunctionSource.OSM) "ดึงมาจาก OSM" else "ระบุเอง"}") },
+        confirmButton = { TextButton(onConfirm) { Text("ลบ", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onDismiss) { Text("ยกเลิก") } }
+    )
+}
+
 private fun junctionLabel(junction: JunctionPoint): String {
     val sideLabel = when (junction.side) {
         JunctionSide.LEFT -> "ซ้าย"; JunctionSide.RIGHT -> "ขวา"; JunctionSide.BOTH -> "ทั้งสองด้าน"
