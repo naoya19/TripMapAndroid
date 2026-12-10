@@ -47,4 +47,26 @@ class DrawnLineTest {
         // ขอบถนนหลัก 2 เส้นถูกตัดเป็นช่วงเพิ่ม + ขอบถนนที่วาดถูกตัดเป็น 4 ช่วง: ต้องมากกว่าไม่มีเส้นวาดชัดเจน
         assertTrue(edgeCount(listOf(cross)) >= edgeCount(emptyList()) + 4)
     }
+
+    @Test fun endNearMainRoadIsExtendedOntoIt() {
+        val taps = listOf(GeoPoint(13.001, 100.00015), GeoPoint(13.001, 100.0006))
+        val j = drawnLine(route, taps)!!
+        assertEquals(100.0, j.path.first().lng, 1e-6)        // ต่อไปตามทิศเดิมจนชนถนนหลัก (ห่างราว 16 ม.)
+        assertEquals(13.001, j.path.first().lat, 1e-6)
+        assertEquals(100.0006, j.path.last().lng, 1e-9)      // ปลายที่ไกลไม่ถูกแตะ
+    }
+
+    @Test fun farEndIsNotSnapped() {
+        val taps = listOf(GeoPoint(13.001, 100.001), GeoPoint(13.001, 100.0016))   // ห่างราว 110 ม.
+        assertEquals(taps, drawnLine(route, taps)!!.path)
+    }
+
+    @Test fun crossingCreatesFilletArcs() {
+        fun pt(x: Double, y: Double) = com.patipan.tripmap.dxf.RoadGeometry.Pt(x, y)
+        val main = com.patipan.tripmap.dxf.RoadGeometry.branchPolygons(listOf(pt(0.0, -100.0), pt(0.0, 100.0)), 4.0)
+        val cross = com.patipan.tripmap.dxf.RoadGeometry.branchPolygons(listOf(pt(-100.0, 0.0), pt(100.0, 0.0)), 4.0)
+        val (zones, arcs) = com.patipan.tripmap.dxf.RoadGeometry.fillets(main, cross, 6.0)
+        assertEquals(4, zones.size)    // ทางแยกสี่แยก = 4 มุม
+        assertEquals(4, arcs.size)
+    }
 }

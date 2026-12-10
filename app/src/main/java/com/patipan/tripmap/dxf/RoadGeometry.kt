@@ -9,6 +9,7 @@ import org.locationtech.jts.geom.MultiLineString
 import org.locationtech.jts.geom.MultiPolygon
 import org.locationtech.jts.geom.Polygon
 import org.locationtech.jts.operation.buffer.BufferOp
+import org.locationtech.jts.operation.union.UnaryUnionOp
 import org.locationtech.jts.operation.buffer.BufferParameters
 import org.locationtech.jts.precision.GeometryPrecisionReducer
 import org.locationtech.jts.geom.PrecisionModel
@@ -176,6 +177,29 @@ object RoadGeometry {
             ls.difference(gf.createGeometryCollection(cutters.toTypedArray()).buffer(0.0))
         }.getOrNull() ?: return listOf(line)
         return mutableListOf<List<Pt>>().also { collectLines(diff, it) }
+    }
+
+    /**
+     * มุมโค้งตรงทางแยก (fillet): ขยายแล้วหดผิวถนนรวม (morphological closing) เพื่อเติมมุมเว้าระหว่างถนนสองเส้น
+     * คืน (พื้นที่เติมมุมที่ขยายเล็กน้อยไว้ใช้ตัดเส้นตรงเดิมตรงมุม, เส้นโค้งที่ใช้แทน)
+     * เก็บเฉพาะมุมที่ติดถนนที่วาด (ไม่ไปโค้งตามความคดของถนนหลักทั้งเส้น); พังตรงไหนคืนว่าง = มุมเหลี่ยมเหมือนเดิม
+     */
+    fun fillets(main: List<Polygon>, drawn: List<Polygon>, radius: Double): Pair<List<Polygon>, List<List<Pt>>> {
+        if (main.isEmpty() || drawn.isEmpty() || radius <= 0.0) return emptyList<Polygon>() to emptyList()
+        return runCatching {
+            val drawnU = UnaryUnionOp.union(drawn)
+            // ตัดเฉพาะถนนหลักแถวทางแยก — ถนนหลักยาวหลายกิโลเมตรไม่ต้องลาก buffer ทั้งเส้น
+            val near = drawnU.buffer(radius * 3)
+            val u = UnaryUnionOp.union(listOf(UnaryUnionOp.union(main).intersection(near), drawnU))
+            val params = BufferParameters().apply { joinStyle = BufferParameters.JOIN_ROUND }
+            val closed = BufferOp.bufferOp(BufferOp.bufferOp(u, radius, params), -radius, params)
+            val touch = drawnU.buffer(0.5)
+            val zones = surfacePolygons(closed.difference(u)).filter { it.area > 0.5 && it.intersects(touch) }
+            val keepAway = u.buffer(0.02)
+            val arcs = mutableListOf<List<Pt>>()
+            zones.forEach { z -> collectLines(z.exteriorRing.difference(keepAway), arcs) }
+            zones.flatMap { surfacePolygons(it.buffer(0.02)) } to arcs.filter { it.size > 1 }
+        }.getOrDefault(emptyList<Polygon>() to emptyList())
     }
 
     private fun polyLength(pts: List<Pt>): Double =

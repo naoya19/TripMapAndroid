@@ -20,6 +20,8 @@ object DxfExporter {
         val branchWidthMeters: Double = 6.0,
         val branchLengthMeters: Double = 40.0,
         val cornerSmoothingMeters: Double = 1.2,
+        /** รัศมีมุมโค้งตรงจุดที่ถนนที่วาดตัดกับถนนหลัก */
+        val cornerRadiusMeters: Double = 6.0,
         /** ชั้นที่ผู้ใช้เปิดไว้ในแผงชั้นข้อมูล — ปิด = ไม่เขียนลง DXF */
         val includeCenterline: Boolean = true,
         val includeRoadEdge: Boolean = true,
@@ -226,7 +228,8 @@ object DxfExporter {
             val mainSurface = RoadGeometry.branchPolygons(centerLine, halfWidth)
             val drawnSurfaces = spanDrawn.map { RoadGeometry.branchPolygons(it, halfWidth) }
             val allDrawnSurface = drawnSurfaces.flatten()
-            fun cuttersFor(i: Int) = mainSurface + drawnSurfaces.filterIndexed { k, _ -> k != i }.flatten()
+            val (fillZones, fillArcs) = RoadGeometry.fillets(mainSurface, allDrawnSurface, options.cornerRadiusMeters)
+            fun cuttersFor(i: Int) = mainSurface + drawnSurfaces.filterIndexed { k, _ -> k != i }.flatten() + fillZones
             fun writeCut(l: String, pts: List<RoadGeometry.Pt>, cutters: List<org.locationtech.jts.geom.Polygon>, lt: String? = null) {
                 if (pts.size > 1) RoadGeometry.cutLines(pts, cutters).forEach { piece ->
                     if (piece.size > 1) writer.writePolyline(l, piece.map { doubleArrayOf(it.x, it.y) }, linetype = lt)
@@ -245,10 +248,10 @@ object DxfExporter {
                 )
 
                 if (chains != null) {
-                    chains.forEach { chain -> writeCut(layer, chain, allDrawnSurface) }
+                    chains.forEach { chain -> writeCut(layer, chain, allDrawnSurface + fillZones) }
                 } else {
                     // ── ตาข่ายนิรภัย: ถ้า JTS ไม่ได้ผลจริง (หรือได้ผลเพี้ยน) ใช้การออฟเซ็ตตรง ──
-                    RoadGeometry.edgeLines(centerLine, halfWidth).forEach { edge -> writeCut(layer, edge, allDrawnSurface) }
+                    RoadGeometry.edgeLines(centerLine, halfWidth).forEach { edge -> writeCut(layer, edge, allDrawnSurface + fillZones) }
                     spanBranches.map { it.centerline }.forEach { b ->
                         RoadGeometry.edgeLines(b, halfWidth).forEach { edge ->
                             if (edge.size > 1) {
@@ -260,6 +263,7 @@ object DxfExporter {
             }
 
             // ── ขอบถนนที่ผู้ใช้ลากวาด: เส้นตรงสองข้าง หยุดตรงขอบถนนที่พาดทับ (ปลายถนนเปิด ไม่ปิดฝา) ──
+            if (options.includeRoadEdge) fillArcs.forEach { writeCut(layer, it, emptyList()) }
             if (options.includeRoadEdge) spanDrawn.forEachIndexed { i, d ->
                 RoadGeometry.edgeLines(d, halfWidth).forEach { writeCut(layer, it, cuttersFor(i)) }
             }

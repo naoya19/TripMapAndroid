@@ -199,7 +199,6 @@ private fun TripScreen(
             branchDraft = branchDraft,
             onMapTap = { latLng -> branchDraft = branchDraft + latLng },
             onJunctionTap = { if (it.type == JunctionType.DRAWN) deleteDrawn = it else editJunction = it },
-            onAddJunction = TrackingBus::addJunction,
             onRemoveJunction = TrackingBus::removeJunction,
             onSegmentTap = { seg -> editSegment = seg }
         )
@@ -1142,7 +1141,6 @@ private fun RealtimeMap(
     branchDraft: List<LatLng> = emptyList(),
     onMapTap: (LatLng) -> Unit = {},
     onJunctionTap: (JunctionPoint) -> Unit = {},
-    onAddJunction: (JunctionPoint) -> Unit = {},
     onRemoveJunction: (Long) -> Unit = {},
     onSegmentTap: (RoadSegment) -> Unit = {}
 ) {
@@ -1162,7 +1160,6 @@ private fun RealtimeMap(
     var heading by remember { mutableFloatStateOf(0f) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var pendingJunctionLatLng by remember { mutableStateOf<LatLng?>(null) }
     val maxChainage = remember(points) { points.maxOfOrNull { it.chainageMeters.toFloat() } ?: 0f }
 
     val interval = if (detailMode) 100 else 1_000
@@ -1200,8 +1197,7 @@ private fun RealtimeMap(
             properties = MapProperties(isMyLocationEnabled = locationGranted),
             uiSettings = MapUiSettings(myLocationButtonEnabled = false, zoomControlsEnabled = false, scrollGesturesEnabled = !locked, zoomGesturesEnabled = !locked, rotationGesturesEnabled = !locked, tiltGesturesEnabled = !locked),
             onMapLoaded = { mapLoaded = true },
-            onMapClick = { latLng -> if (drawMode) onMapTap(latLng) else follow = false },
-            onMapLongClick = { latLng -> pendingJunctionLatLng = latLng }
+            onMapClick = { latLng -> if (drawMode) onMapTap(latLng) else follow = false }
         ) {
             if (trailCoordinates.size > 1) {
                 Polyline(points = trailCoordinates, color = if (layerState.showCenterline) Color(0xFF2783DE) else Color(0xFF9AA7B5), width = 12f, zIndex = 10f, geodesic = true)
@@ -1312,89 +1308,6 @@ private fun RealtimeMap(
             ) { Icon(if (follow) Icons.Default.MyLocation else Icons.Default.LocationSearching, "กลับตำแหน่งปัจจุบัน", tint = Color(0xFF2783DE)) }
         }
     }
-
-    pendingJunctionLatLng?.let { latLng ->
-        AddJunctionDialog(
-            suggested = guessJunctionSide(points, latLng.latitude, latLng.longitude),
-            onDismiss = { pendingJunctionLatLng = null },
-            onConfirm = { type, side ->
-                onAddJunction(JunctionPoint(
-                    id = System.nanoTime(),
-                    latitude = latLng.latitude,
-                    longitude = latLng.longitude,
-                    type = type, side = side,
-                    source = JunctionSource.MANUAL,
-                    nearestChainageMeters = nearestChainageMeters(points, latLng.latitude, latLng.longitude)
-                ))
-                pendingJunctionLatLng = null
-            }
-        )
-    }
-}
-
-/** หมุดกลางเส้นที่ผู้ใช้ลากวาด — แตะเพื่อลบ (เส้นที่วาดไม่ใช่ทางแยกจึงไม่มีหมุดทางแยก) */
-@Composable
-private fun DrawnLineMarker(junction: JunctionPoint, onTap: (JunctionPoint) -> Unit) {
-    val a = junction.path.first(); val b = junction.path.last()
-    Marker(
-        state = remember(junction.id) { MarkerState(LatLng((a.lat + b.lat) / 2, (a.lng + b.lng) / 2)) },
-        title = "เส้นที่วาด", snippet = "แตะเพื่อลบ",
-        icon = BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_CYAN),
-        zIndex = 17f,
-        onClick = { onTap(junction); true }
-    )
-}
-
-@Composable
-private fun DeleteJunctionDialog(junction: JunctionPoint, onDismiss: () -> Unit, onConfirm: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
-        title = { Text(if (junction.type == JunctionType.DRAWN) "ลบเส้นที่วาดนี้ใช่ไหม" else "ลบจุดทางแยกนี้ใช่ไหม") },
-        text = { Text("${junctionLabel(junction)} — ${if (junction.source == JunctionSource.OSM) "ดึงมาจาก OSM" else "ระบุเอง"}") },
-        confirmButton = { TextButton(onConfirm) { Text("ลบ", color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { TextButton(onDismiss) { Text("ยกเลิก") } }
-    )
-}
-
-/** แตะค้างบนแผนที่ → เลือกชนิด+ด้านได้ในการแตะครั้งเดียว (ปุ่มใหญ่ ไม่ต้องกด "บันทึก") ปุ่มด้านที่เดาจากตำแหน่งที่แตะจะเด่นกว่า */
-@Composable
-private fun AddJunctionDialog(suggested: JunctionSide?, onDismiss: () -> Unit, onConfirm: (JunctionType, JunctionSide) -> Unit) {
-    @Composable
-    fun Pick(label: String, type: JunctionType, side: JunctionSide, modifier: Modifier, highlight: Boolean = false) {
-        val click = { onConfirm(type, side) }
-        if (highlight) Button(click, modifier.height(56.dp)) { Text(label) }
-        else OutlinedButton(click, modifier.height(56.dp)) { Text(label) }
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("เพิ่มทางแยก — แตะเลือกได้เลย") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    when (suggested) {
-                        JunctionSide.LEFT -> "แนะนำ: ด้านซ้าย (ดูจากตำแหน่งที่แตะ)"
-                        JunctionSide.RIGHT -> "แนะนำ: ด้านขวา (ดูจากตำแหน่งที่แตะ)"
-                        else -> "ด้านซ้าย/ขวาเทียบทิศทางเดินทาง"
-                    }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text("3 แยก", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pick("◀ แยกซ้าย", JunctionType.THREE_WAY, JunctionSide.LEFT, Modifier.weight(1f), suggested == JunctionSide.LEFT)
-                    Pick("แยกขวา ▶", JunctionType.THREE_WAY, JunctionSide.RIGHT, Modifier.weight(1f), suggested == JunctionSide.RIGHT)
-                }
-                Pick("✚ 4 แยก (ทั้งสองด้าน)", JunctionType.FOUR_WAY, JunctionSide.BOTH, Modifier.fillMaxWidth())
-                Text("ทางตัวที", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pick("◀ ตัวที ซ้าย", JunctionType.T, JunctionSide.LEFT, Modifier.weight(1f), suggested == JunctionSide.LEFT)
-                    Pick("ตัวที ขวา ▶", JunctionType.T, JunctionSide.RIGHT, Modifier.weight(1f), suggested == JunctionSide.RIGHT)
-                }
-                Pick("กลับซ้าย", JunctionType.LEFT_TURN, JunctionSide.LEFT, Modifier.fillMaxWidth())
-            }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onDismiss) { Text("ยกเลิก") } }
-    )
 }
 
 private fun junctionLabel(junction: JunctionPoint): String {
@@ -1685,7 +1598,6 @@ private fun HistoryDetailScreen(
                 drawMode = drawMode, branchTool = drawMode, branchDraft = branchDraft,
                 detailMode = detailMode,
                 onMapTap = { latLng -> branchDraft = branchDraft + latLng },
-                onAddJunction = { onAddJunction(trip.id, it) },
                 onDeleteJunction = { onDeleteJunction(trip.id, it) },
                 onJunctionTap = { if (it.type == JunctionType.DRAWN) deleteDrawn = it else editJunction = it },
                 onSegmentTap = { seg -> editSegment = seg },
@@ -2001,7 +1913,6 @@ private fun HistoryMap(
     branchTool: Boolean = false,
     branchDraft: List<LatLng> = emptyList(),
     onMapTap: (LatLng) -> Unit = {},
-    onAddJunction: (JunctionPoint) -> Unit = {},
     onDeleteJunction: (Long) -> Unit = {},
     onJunctionTap: (JunctionPoint) -> Unit = {},
     onSegmentTap: (RoadSegment) -> Unit = {},
@@ -2014,7 +1925,6 @@ private fun HistoryMap(
     val coordinates = remember(points) { decimatePoints(points).map { LatLng(it.latitude, it.longitude) } }
     val camera = rememberCameraPositionState()
     var mapLoaded by remember { mutableStateOf(false) }
-    var pendingAdd by remember { mutableStateOf<LatLng?>(null) }
     var pushOthers by remember { mutableStateOf(true) } // เลื่อนป้ายอื่นตามอัตโนมัติเมื่อลากไปชน
     var sideDialog by remember { mutableStateOf<ChainageMarker?>(null) } // ป๊อปอัปเลือก LT/RT
     var locked by remember { mutableStateOf(false) }
@@ -2046,8 +1956,7 @@ private fun HistoryMap(
             cameraPositionState = camera,
             uiSettings = MapUiSettings(scrollGesturesEnabled = !locked, zoomGesturesEnabled = !locked, rotationGesturesEnabled = !locked, tiltGesturesEnabled = !locked),
             onMapLoaded = { mapLoaded = true },
-            onMapClick = { latLng -> if (drawMode) onMapTap(latLng) },
-            onMapLongClick = { pendingAdd = it }
+            onMapClick = { latLng -> if (drawMode) onMapTap(latLng) }
         ) {
             if (coordinates.size > 1) Polyline(points = coordinates, color = Color(0xFF9AA7B5), width = 11f, zIndex = 10f)
             segmentLines.forEach { (seg, coords) ->
@@ -2144,16 +2053,6 @@ private fun HistoryMap(
             onResetPosition = { onAdjustLabels(labelShifts - m.routeMeters, labelFlips); sideDialog = null },
             onDismiss = { sideDialog = null }
         )
-    }
-    pendingAdd?.let { latLng ->
-        AddJunctionDialog(guessJunctionSide(points, latLng.latitude, latLng.longitude), onDismiss = { pendingAdd = null }) { type, side ->
-            onAddJunction(JunctionPoint(
-                id = System.nanoTime(), latitude = latLng.latitude, longitude = latLng.longitude,
-                type = type, side = side, source = JunctionSource.MANUAL,
-                nearestChainageMeters = nearestChainageMeters(points, latLng.latitude, latLng.longitude)
-            ))
-            pendingAdd = null
-        }
     }
     pendingDeleteJunction?.let { junction ->
         DeleteJunctionDialog(junction, { pendingDeleteJunction = null }, { onDeleteJunction(junction.id); pendingDeleteJunction = null })
