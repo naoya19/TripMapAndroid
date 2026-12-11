@@ -84,7 +84,7 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
 
     implementation("com.google.android.gms:play-services-location:21.3.0")
-    implementation("com.google.maps.android:maps-compose:6.7.0")
+    implementation("com.google.maps.android:maps-compose:6.6.0")
 
     implementation("androidx.room:room-runtime:2.6.1")
     implementation("androidx.room:room-ktx:2.6.1")
