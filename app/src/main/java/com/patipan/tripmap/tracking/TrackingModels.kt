@@ -282,28 +282,6 @@ fun encodeLabelShifts(shifts: Map<Int, Double>): String? = encodeLabelAdjust(shi
 
 fun ChainageDirection.opposite() = if (this == ChainageDirection.LT) ChainageDirection.RT else ChainageDirection.LT
 
-/**
- * ลากป้าย [key] ไปที่ [newPos]; ถ้า [push] และลากเลยป้ายถัดไป/ก่อนหน้า (ตามลำดับ [keys]) ป้ายนั้นจะถูกดันไปด้วย
- * โดยเว้นระยะเท่าระยะเดิมระหว่างป้าย (เช่น 100 ม.) — ป้ายที่ไม่ถูกชนไม่ขยับ
- */
-fun shiftWithPush(keys: List<Int>, shifts: Map<Int, Double>, key: Int, newPos: Double, push: Boolean, maxMeters: Double): Map<Int, Double> {
-    val sorted = keys.sorted()
-    val i = sorted.indexOf(key)
-    val result = shifts.toMutableMap()
-    result[key] = newPos.coerceIn(0.0, maxMeters)
-    if (!push || i < 0) return result
-    fun pos(k: Int) = result[k] ?: k.toDouble()
-    for (j in i + 1 until sorted.size) {
-        val gap = (sorted[j] - sorted[j - 1]).toDouble()
-        if (pos(sorted[j]) <= pos(sorted[j - 1])) result[sorted[j]] = (pos(sorted[j - 1]) + gap).coerceAtMost(maxMeters) else break
-    }
-    for (j in i - 1 downTo 0) {
-        val gap = (sorted[j + 1] - sorted[j]).toDouble()
-        if (pos(sorted[j]) >= pos(sorted[j + 1])) result[sorted[j]] = (pos(sorted[j + 1]) - gap).coerceAtLeast(0.0) else break
-    }
-    return result
-}
-
 /** ทิศการเดินทาง (องศา 0–360 จากทิศเหนือ) ดูจากจุดล่าสุดย้อนไปจุดที่ห่าง ≥ [minMeters]; null ถ้ายังขยับไม่พอ */
 fun headingOf(points: List<TrackPoint>, minMeters: Double = 6.0): Float? {
     val last = points.lastOrNull() ?: return null

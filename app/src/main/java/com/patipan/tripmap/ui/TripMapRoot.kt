@@ -1063,25 +1063,8 @@ private fun MapLockButton(locked: Boolean, onToggle: () -> Unit, modifier: Modif
     }
 }
 
-/** เลือกด้านของป้าย กม. — LT ใช้สีเดิม, RT เป็นสีแดง */
-@Composable
-private fun LabelSideDialog(label: String, current: ChainageDirection, moved: Boolean, onPick: (ChainageDirection) -> Unit, onResetPosition: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(label) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("เลือกด้านของป้าย", style = MaterialTheme.typography.bodyMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FilterChip(current == ChainageDirection.LT, { onPick(ChainageDirection.LT) }, label = { Text("LT", fontWeight = FontWeight.Bold) })
-                    FilterChip(current == ChainageDirection.RT, { onPick(ChainageDirection.RT) }, label = { Text("RT", fontWeight = FontWeight.Bold, color = Color(0xFFD62828)) })
-                }
-                if (moved) TextButton(onResetPosition) { Text("คืนตำแหน่งป้ายเดิม") }
-            }
-        },
-        confirmButton = { TextButton(onDismiss) { Text("ปิด") } }
-    )
-}
+/** ย้ายป้ายครั้งล่าสุด (ไว้ให้ป๊อปอัปกดกลับที่เดิม): [previous] = ตำแหน่งที่ลากไว้ก่อนหน้า (null = ตำแหน่งเดิมตามระยะ) */
+private data class LabelUndo(val routeMeters: Int, val previous: Double?, val id: Long = System.nanoTime())
 
 /** แถบปุ่มทรงแคปซูลด้านล่าง (แบบ Google Maps) */
 @Composable
@@ -1956,8 +1939,7 @@ private fun HistoryMap(
     val coordinates = remember(points) { decimatePoints(points).map { LatLng(it.latitude, it.longitude) } }
     val camera = rememberCameraPositionState()
     var mapLoaded by remember { mutableStateOf(false) }
-    var pushOthers by remember { mutableStateOf(true) } // เลื่อนป้ายอื่นตามอัตโนมัติเมื่อลากไปชน
-    var sideDialog by remember { mutableStateOf<ChainageMarker?>(null) } // ป๊อปอัปเลือก LT/RT
+    var undoMove by remember { mutableStateOf<LabelUndo?>(null) } // ป๊อปอัปกลับที่เดิมหลังย้ายป้าย
     var locked by remember { mutableStateOf(false) }
     LaunchedEffect(drawMode) { if (!drawMode) locked = false }
     var pendingDeleteJunction by remember { mutableStateOf<JunctionPoint?>(null) }
@@ -2017,7 +1999,7 @@ private fun HistoryMap(
                 val labelText = chainageLabel(marker.displayMeters, side)
                 val markerState = remember(marker.point) { MarkerState(LatLng(marker.point.latitude, marker.point.longitude)) }
                 var dragFrom by remember(marker.point) { mutableStateOf<LatLng?>(null) }
-                // แตะค้างที่ป้าย: ลากไปตามถนน = ย้ายป้าย (ดูดเข้าเส้นทางตอนปล่อย) / ปล่อยโดยไม่ลาก = เด้งป๊อปอัปเลือก LT/RT
+                // แตะค้างแล้วลาก = ย้ายป้ายตามถนน (ดูดเข้าเส้นทางตอนปล่อย) แล้วเด้งป๊อปอัปให้กดกลับที่เดิมได้; แตะ 1 ครั้ง = สลับ LT/RT
                 LaunchedEffect(markerState.dragState) {
                     when (markerState.dragState) {
                         DragState.START -> dragFrom = markerState.position
@@ -2026,26 +2008,29 @@ private fun HistoryMap(
                             val proj = camera.projection
                             val movedFar = if (from != null && proj != null) {
                                 val a = proj.toScreenLocation(from); val b = proj.toScreenLocation(markerState.position)
-                                Math.hypot((a.x - b.x).toDouble(), (a.y - b.y).toDouble()) > 24.0
+                                Math.hypot((a.x - b.x).toDouble(), (a.y - b.y).toDouble()) > 12.0
                             } else true
-                            if (!movedFar && from != null) { markerState.position = from; sideDialog = marker }
+                            if (!movedFar && from != null) markerState.position = from
                             else {
                                 val snapped = nearestChainageMeters(points, markerState.position.latitude, markerState.position.longitude)
-                                onAdjustLabels(shiftWithPush(markers.map { it.routeMeters }, labelShifts, marker.routeMeters, snapped, pushOthers, maxChainage.toDouble()), labelFlips)
+                                undoMove = LabelUndo(marker.routeMeters, labelShifts[marker.routeMeters])
+                                onAdjustLabels(labelShifts + (marker.routeMeters to snapped), labelFlips)
                             }
                         }
                         else -> {}
                     }
                 }
-                val moved = labelShifts.containsKey(marker.routeMeters)
                 Marker(
                     state = markerState,
                     title = labelText,
-                    snippet = if (drawMode) "แตะค้างแล้วลาก = ย้ายป้าย · แตะค้างแล้วปล่อย = เลือก LT/RT" else null,
+                    snippet = if (drawMode) "แตะ = สลับ LT/RT · แตะค้างแล้วลาก = ย้ายป้าย" else null,
                     draggable = drawMode,
                     icon = remember(labelText, side) { chainageIconCached(labelText, false, red = side == ChainageDirection.RT) },
                     anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f),
-                    onInfoWindowClick = { if (moved || flipped) onAdjustLabels(labelShifts - marker.routeMeters, labelFlips - marker.routeMeters) }
+                    onClick = {
+                        if (!drawMode) false
+                        else { onAdjustLabels(labelShifts, if (flipped) labelFlips - marker.routeMeters else labelFlips + marker.routeMeters); true }
+                    }
                 )
             }
             junctions.forEach { junction ->
@@ -2061,31 +2046,24 @@ private fun HistoryMap(
         }
         if (drawMode && locked) FreehandLayer(camera) { onMapTap(it) }
         if (drawMode) MapLockButton(locked, { locked = !locked }, Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 12.dp))
-        if (drawMode) Surface(
-            Modifier.align(Alignment.TopStart).padding(10.dp).clickable { pushOthers = !pushOthers },
-            shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f), shadowElevation = 3.dp
-        ) {
-            Row(Modifier.padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(pushOthers, { pushOthers = it })
-                Text("เลื่อนป้ายอื่นตามอัตโนมัติ", style = MaterialTheme.typography.labelLarge)
+        undoMove?.let { u ->
+            LaunchedEffect(u) { kotlinx.coroutines.delay(8_000); if (undoMove == u) undoMove = null }
+            Surface(
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp).clickable {
+                    onAdjustLabels(if (u.previous == null) labelShifts - u.routeMeters else labelShifts + (u.routeMeters to u.previous), labelFlips)
+                    undoMove = null
+                },
+                shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.inverseSurface, shadowElevation = 6.dp
+            ) {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Replay, null, tint = MaterialTheme.colorScheme.inverseOnSurface)
+                    Spacer(Modifier.width(8.dp))
+                    Text("ย้ายป้ายแล้ว · แตะเพื่อกลับที่เดิม", color = MaterialTheme.colorScheme.inverseOnSurface, fontWeight = FontWeight.Bold)
+                }
             }
         }
     }
 
-    sideDialog?.let { m ->
-        val flipped = m.routeMeters in labelFlips
-        LabelSideDialog(
-            label = chainageLabel(m.displayMeters),
-            current = if (flipped) config.direction.opposite() else config.direction,
-            moved = labelShifts.containsKey(m.routeMeters),
-            onPick = { dir ->
-                onAdjustLabels(labelShifts, if (dir != config.direction) labelFlips + m.routeMeters else labelFlips - m.routeMeters)
-                sideDialog = null
-            },
-            onResetPosition = { onAdjustLabels(labelShifts - m.routeMeters, labelFlips); sideDialog = null },
-            onDismiss = { sideDialog = null }
-        )
-    }
     pendingDeleteJunction?.let { junction ->
         DeleteJunctionDialog(junction, { pendingDeleteJunction = null }, { onDeleteJunction(junction.id); pendingDeleteJunction = null })
     }
