@@ -1063,9 +1063,6 @@ private fun MapLockButton(locked: Boolean, onToggle: () -> Unit, modifier: Modif
     }
 }
 
-/** ย้ายป้ายครั้งล่าสุด (ไว้ให้ป๊อปอัปกดกลับที่เดิม): [previous] = ตำแหน่งที่ลากไว้ก่อนหน้า (null = ตำแหน่งเดิมตามระยะ) */
-private data class LabelUndo(val routeMeters: Int, val previous: Double?, val id: Long = System.nanoTime())
-
 /** แถบปุ่มทรงแคปซูลด้านล่าง (แบบ Google Maps) */
 @Composable
 private fun PillBar(content: @Composable RowScope.() -> Unit) {
@@ -1939,7 +1936,8 @@ private fun HistoryMap(
     val coordinates = remember(points) { decimatePoints(points).map { LatLng(it.latitude, it.longitude) } }
     val camera = rememberCameraPositionState()
     var mapLoaded by remember { mutableStateOf(false) }
-    var undoMove by remember { mutableStateOf<LabelUndo?>(null) } // ป๊อปอัปกลับที่เดิมหลังย้ายป้าย
+    // ประวัติการย้าย/สลับป้าย (ภาพก่อนแก้แต่ละครั้ง) ให้ป๊อปอัปย้อนกลับได้เรื่อยๆ จนถึงจุดแรกเริ่ม
+    val undoStack = remember { mutableStateListOf<Pair<Map<Int, Double>, Set<Int>>>() }
     var locked by remember { mutableStateOf(false) }
     LaunchedEffect(drawMode) { if (!drawMode) locked = false }
     var pendingDeleteJunction by remember { mutableStateOf<JunctionPoint?>(null) }
@@ -2014,7 +2012,7 @@ private fun HistoryMap(
                             if (!movedFar) markerState.position = from
                             else {
                                 val snapped = nearestChainageMeters(points, markerState.position.latitude, markerState.position.longitude)
-                                undoMove = LabelUndo(marker.routeMeters, labelShifts[marker.routeMeters])
+                                undoStack.add(labelShifts to labelFlips)
                                 onAdjustLabels(labelShifts + (marker.routeMeters to snapped), labelFlips)
                             }
                         }
@@ -2030,7 +2028,7 @@ private fun HistoryMap(
                     anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f),
                     onClick = {
                         if (!drawMode) false
-                        else { onAdjustLabels(labelShifts, if (flipped) labelFlips - marker.routeMeters else labelFlips + marker.routeMeters); true }
+                        else { undoStack.add(labelShifts to labelFlips); onAdjustLabels(labelShifts, if (flipped) labelFlips - marker.routeMeters else labelFlips + marker.routeMeters); true }
                     }
                 )
             }
@@ -2047,20 +2045,17 @@ private fun HistoryMap(
         }
         if (drawMode && locked) FreehandLayer(camera) { onMapTap(it) }
         if (drawMode) MapLockButton(locked, { locked = !locked }, Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 12.dp))
-        undoMove?.let { u ->
-            LaunchedEffect(u) { kotlinx.coroutines.delay(8_000); if (undoMove == u) undoMove = null }
-            Surface(
-                Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp).clickable {
-                    onAdjustLabels(if (u.previous == null) labelShifts - u.routeMeters else labelShifts + (u.routeMeters to u.previous), labelFlips)
-                    undoMove = null
-                },
-                shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.inverseSurface, shadowElevation = 6.dp
-            ) {
-                Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Replay, null, tint = MaterialTheme.colorScheme.inverseOnSurface)
-                    Spacer(Modifier.width(8.dp))
-                    Text("ย้ายป้ายแล้ว · แตะเพื่อกลับที่เดิม", color = MaterialTheme.colorScheme.inverseOnSurface, fontWeight = FontWeight.Bold)
-                }
+        if (undoStack.isNotEmpty()) Surface(
+            Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp).clickable {
+                val (shifts, flips) = undoStack.removeAt(undoStack.lastIndex)
+                onAdjustLabels(shifts, flips)
+            },
+            shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.inverseSurface, shadowElevation = 6.dp
+        ) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Replay, null, tint = MaterialTheme.colorScheme.inverseOnSurface)
+                Spacer(Modifier.width(8.dp))
+                Text("ย้อนกลับ (${undoStack.size}) · แตะเพื่อกลับที่เดิมทีละครั้ง", color = MaterialTheme.colorScheme.inverseOnSurface, fontWeight = FontWeight.Bold)
             }
         }
     }
