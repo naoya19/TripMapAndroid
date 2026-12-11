@@ -806,7 +806,7 @@ private fun HudSurface(modifier: Modifier = Modifier, onClick: (() -> Unit)? = n
     Surface(
         modifier = if (onClick != null) modifier.clickable { onClick() } else modifier,
         shape = RoundedCornerShape(14.dp),
-        color = Color.White.copy(alpha = 0.94f),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
         shadowElevation = 3.dp
     ) { content() }
 }
@@ -1054,11 +1054,11 @@ private fun FreehandLayer(camera: CameraPositionState, onPoint: (LatLng) -> Unit
 @Composable
 private fun MapLockButton(locked: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (locked) Surface(shape = RoundedCornerShape(12.dp), color = Color.White.copy(alpha = 0.94f), shadowElevation = 3.dp) {
+        if (locked) Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f), shadowElevation = 3.dp) {
             Text("ล็อกแล้ว · ลากนิ้ววาดทางแยก", Modifier.padding(horizontal = 10.dp, vertical = 6.dp), style = MaterialTheme.typography.labelLarge, color = Color(0xFFD32F2F))
         }
-        FloatingActionButton(onClick = onToggle, modifier = Modifier.size(48.dp), containerColor = if (locked) Color(0xFFD32F2F) else Color.White) {
-            Icon(if (locked) Icons.Default.Lock else Icons.Default.LockOpen, if (locked) "ปลดล็อกแผนที่" else "ล็อกแผนที่", tint = if (locked) Color.White else Color(0xFF2C2C2B))
+        FloatingActionButton(onClick = onToggle, modifier = Modifier.size(48.dp), containerColor = if (locked) Color(0xFFD32F2F) else MaterialTheme.colorScheme.surface) {
+            Icon(if (locked) Icons.Default.Lock else Icons.Default.LockOpen, if (locked) "ปลดล็อกแผนที่" else "ล็อกแผนที่", tint = if (locked) Color.White else MaterialTheme.colorScheme.onSurface)
         }
     }
 }
@@ -1294,7 +1294,7 @@ private fun RealtimeMap(
                     scope.launch { camera.animate(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(camera.position).bearing(newBearing).build()), 300) }
                 },
                 modifier = Modifier.size(48.dp),
-                containerColor = Color.White
+                containerColor = MaterialTheme.colorScheme.surface
             ) {
                 if (northUp) Text("N", fontWeight = FontWeight.Bold, color = Color(0xFFD32F2F), style = MaterialTheme.typography.titleMedium)
                 else Icon(Icons.Default.Explore, "เข็มทิศ", Modifier.rotate(-camera.position.bearing), tint = Color(0xFFD32F2F))
@@ -1303,13 +1303,13 @@ private fun RealtimeMap(
             FloatingActionButton(
                 onClick = { trailFrom = points.size; recenter() },
                 modifier = Modifier.size(48.dp),
-                containerColor = Color.White
+                containerColor = MaterialTheme.colorScheme.surface
             ) { Icon(Icons.Default.Replay, "รีเซ็ตเส้นและกลับตำแหน่งปัจจุบัน", tint = Color(0xFF2783DE)) }
             // กลับตำแหน่งปัจจุบัน: ไอคอนทึบ = กำลังตามอยู่, โปร่ง = เลื่อนแผนที่ออกมาแล้ว
             FloatingActionButton(
                 onClick = { recenter() },
                 modifier = Modifier.size(48.dp),
-                containerColor = Color.White
+                containerColor = MaterialTheme.colorScheme.surface
             ) { Icon(if (follow) Icons.Default.MyLocation else Icons.Default.LocationSearching, "กลับตำแหน่งปัจจุบัน", tint = Color(0xFF2783DE)) }
         }
     }
@@ -2062,7 +2062,7 @@ private fun HistoryMap(
         if (drawMode) MapLockButton(locked, { locked = !locked }, Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 12.dp))
         if (drawMode) Surface(
             Modifier.align(Alignment.TopStart).padding(10.dp).clickable { pushOthers = !pushOthers },
-            shape = RoundedCornerShape(12.dp), color = Color.White.copy(alpha = 0.94f), shadowElevation = 3.dp
+            shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f), shadowElevation = 3.dp
         ) {
             Row(Modifier.padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(pushOthers, { pushOthers = it })
