@@ -1,6 +1,11 @@
 package com.patipan.tripmap.ui
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -33,6 +38,18 @@ object ThemePrefs {
 }
 
 @Composable fun TripMapTheme(dark: Boolean = false, onToggleDark: () -> Unit = {}, content: @Composable () -> Unit) {
+    // ไอคอนแถบแจ้งเตือน/แถบนำทางของระบบ: โหมดมืด = สีขาว, โหมดสว่าง = สีเข้ม
+    val view = LocalView.current
+    SideEffect {
+        var c = view.context
+        while (c is ContextWrapper && c !is Activity) c = c.baseContext
+        (c as? Activity)?.window?.let { w ->
+            WindowCompat.getInsetsController(w, view).apply {
+                isAppearanceLightStatusBars = !dark
+                isAppearanceLightNavigationBars = !dark
+            }
+        }
+    }
     CompositionLocalProvider(LocalDarkMode provides dark, LocalToggleDarkMode provides onToggleDark) {
         MaterialTheme(colorScheme = if (dark) darkColors else lightColors, typography = Typography(), content = content)
     }
