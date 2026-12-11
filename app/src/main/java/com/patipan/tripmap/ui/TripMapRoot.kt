@@ -143,7 +143,6 @@ private fun TripScreen(
 ) {
     val context = LocalContext.current
     val pendingUpdate by UpdateChecker.update.collectAsState()
-    var diagnosticsOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
     var panelOpen by remember { mutableStateOf(false) }
     var layersOpen by remember { mutableStateOf(false) }
@@ -220,7 +219,9 @@ private fun TripScreen(
                 ) { layerState = layerState.copy(drawMode = !layerState.drawMode); branchDraft = emptyList() }
                 HudIconButton(Icons.Default.Layers, "ชั้นข้อมูล") { layersOpen = true; panelOpen = false }
                 HudIconButton(Icons.Default.Settings, "ตั้งค่าจุดเริ่มและเสียง", badge = pendingUpdate != null) { settingsOpen = true }
-                HudIconButton(Icons.Default.Info, "ตรวจสอบ Maps API") { diagnosticsOpen = true }
+                val darkMode = LocalDarkMode.current
+                val toggleDark = LocalToggleDarkMode.current
+                HudIconButton(if (darkMode) Icons.Default.LightMode else Icons.Default.DarkMode, "สลับโหมดมืด/สว่าง") { toggleDark() }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Stat("GPS", if (state.accuracyMeters == null) "รอ" else "±${state.accuracyMeters.toInt()} ม.", Modifier.weight(1f), hud = true)
@@ -297,7 +298,6 @@ private fun TripScreen(
     if (settingsOpen) ChainageSettingsDialog(configuredStart, configuredVoice, { settingsOpen = false }) { start, voice ->
         onConfiguredStart(start); onConfiguredVoice(voice); settingsOpen = false
     }
-    if (diagnosticsOpen) MapsDiagnosticsDialog(context) { diagnosticsOpen = false }
 }
 
 private fun activeConfig(state: TrackingState, configured: StartChainageConfig) =
@@ -949,6 +949,11 @@ private fun ChainageSettingsDialog(initialConfig: StartChainageConfig, initialVo
             HorizontalDivider()
             MapsKeyField()
             HorizontalDivider()
+            var mapsCheck by remember { mutableStateOf(false) }
+            OutlinedButton({ mapsCheck = true }, Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.Info, null); Spacer(Modifier.width(8.dp)); Text("ตรวจสอบ Google Maps")
+            }
+            if (mapsCheck) MapsDiagnosticsDialog(LocalContext.current) { mapsCheck = false }
             AboutUpdate()
         }
     }, confirmButton = { TextButton({ onSave(StartChainageConfig(startMeters, direction), voice) }) { Text("บันทึก") } }, dismissButton = { TextButton(onDismiss) { Text("ยกเลิก") } })
@@ -1194,7 +1199,7 @@ private fun RealtimeMap(
         GoogleMap(
             modifier = Modifier.fillMaxSize(),
             cameraPositionState = camera,
-            properties = MapProperties(isMyLocationEnabled = locationGranted),
+            properties = MapProperties(isMyLocationEnabled = locationGranted, mapStyleOptions = if (LocalDarkMode.current) com.google.android.gms.maps.model.MapStyleOptions(DARK_MAP_STYLE) else null),
             uiSettings = MapUiSettings(myLocationButtonEnabled = false, zoomControlsEnabled = false, scrollGesturesEnabled = !locked, zoomGesturesEnabled = !locked, rotationGesturesEnabled = !locked, tiltGesturesEnabled = !locked),
             onMapLoaded = { mapLoaded = true },
             onMapClick = { latLng -> if (drawMode) onMapTap(latLng) else follow = false }
@@ -1979,6 +1984,7 @@ private fun HistoryMap(
         GoogleMap(
             Modifier.fillMaxSize(),
             cameraPositionState = camera,
+            properties = MapProperties(mapStyleOptions = if (LocalDarkMode.current) com.google.android.gms.maps.model.MapStyleOptions(DARK_MAP_STYLE) else null),
             uiSettings = MapUiSettings(scrollGesturesEnabled = !locked, zoomGesturesEnabled = !locked, rotationGesturesEnabled = !locked, tiltGesturesEnabled = !locked),
             onMapLoaded = { mapLoaded = true },
             onMapClick = { latLng -> if (drawMode) onMapTap(latLng) }

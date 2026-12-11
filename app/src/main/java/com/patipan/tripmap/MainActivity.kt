@@ -31,7 +31,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            TripMapTheme {
+            var dark by remember { mutableStateOf(com.patipan.tripmap.ui.ThemePrefs.isDark(this@MainActivity)) }
+            TripMapTheme(dark, { dark = !dark; com.patipan.tripmap.ui.ThemePrefs.setDark(this@MainActivity, dark) }) {
                 val vm: TripViewModel = viewModel()
                 var locationGranted by remember { mutableStateOf(hasLocationPermission()) }
 
