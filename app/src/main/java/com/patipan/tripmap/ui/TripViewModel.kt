@@ -47,11 +47,15 @@ class TripViewModel(application: Application) : AndroidViewModel(application) {
     val notice = mutableNotice.asStateFlow()
     fun clearNotice() { mutableNotice.value = null }
 
+    /** ประวัติย้ายป้าย/สลับ LT-RT ของทริปที่เปิดอยู่ (ภาพก่อนแก้แต่ละครั้ง) — เก็บที่นี่เพื่อไม่หายตอนหน้าจอวาดใหม่หลังบันทึก */
+    val labelUndo = androidx.compose.runtime.mutableStateListOf<Pair<Map<Int, Double>, Set<Int>>>()
+
     fun openTrip(id: Long) {
+        labelUndo.clear()
         viewModelScope.launch { mutableSelectedTrip.value = dao.tripWithPoints(id) }
     }
 
-    fun closeTrip() { mutableSelectedTrip.value = null }
+    fun closeTrip() { labelUndo.clear(); mutableSelectedTrip.value = null }
 
     fun renameTrip(id: Long, name: String) {
         val cleanName = name.trim().take(80)

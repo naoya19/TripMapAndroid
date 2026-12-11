@@ -97,7 +97,7 @@ fun TripMapRoot(
             selectedTrip!!, viewModel::closeTrip, viewModel::renameTrip, viewModel::deleteTrip,
             viewModel::deleteJunction, viewModel::addJunction,
             viewModel::updateJunction, viewModel::saveSegment, viewModel::deleteSegment,
-            onSaveTripFile, viewModel::saveLabelAdjust
+            onSaveTripFile, viewModel::saveLabelAdjust, viewModel.labelUndo
         )
         return
     }
@@ -1555,7 +1555,8 @@ private fun HistoryDetailScreen(
     onSaveSegment: (Long, RoadSegment) -> Unit,
     onDeleteSegment: (Long, Long) -> Unit,
     onSaveTripFile: (Long, String) -> Unit,
-    onSaveLabelAdjust: (Long, Map<Int, Double>, Set<Int>) -> Unit
+    onSaveLabelAdjust: (Long, Map<Int, Double>, Set<Int>) -> Unit,
+    labelUndo: MutableList<Pair<Map<Int, Double>, Set<Int>>>
 ) {
     val context = LocalContext.current
     val trip = data.trip
@@ -1613,6 +1614,7 @@ private fun HistoryDetailScreen(
                 onJunctionTap = { if (it.type == JunctionType.DRAWN) deleteDrawn = it else editJunction = it },
                 onSegmentTap = { seg -> editSegment = seg },
                 labelShifts = labelShifts, labelFlips = labelFlips,
+                undoStack = labelUndo,
                 onAdjustLabels = { shifts, flips -> onSaveLabelAdjust(trip.id, shifts, flips) }
             )
 
@@ -1930,14 +1932,14 @@ private fun HistoryMap(
     detailMode: Boolean = false,
     labelShifts: Map<Int, Double> = emptyMap(),
     labelFlips: Set<Int> = emptySet(),
+    /** ประวัติการย้าย/สลับป้าย (ภาพก่อนแก้แต่ละครั้ง) ให้ป๊อปอัปย้อนกลับได้เรื่อยๆ จนถึงจุดแรกเริ่ม — เก็บไว้ข้างนอกเพื่อไม่หายตอนวาดใหม่ */
+    undoStack: MutableList<Pair<Map<Int, Double>, Set<Int>>> = remember { mutableStateListOf() },
     /** ปรับป้าย กม. (ลากย้าย/สลับ LT-RT): ส่งค่าทั้งชุดใหม่กลับไปบันทึก */
     onAdjustLabels: (Map<Int, Double>, Set<Int>) -> Unit = { _, _ -> }
 ) {
     val coordinates = remember(points) { decimatePoints(points).map { LatLng(it.latitude, it.longitude) } }
     val camera = rememberCameraPositionState()
     var mapLoaded by remember { mutableStateOf(false) }
-    // ประวัติการย้าย/สลับป้าย (ภาพก่อนแก้แต่ละครั้ง) ให้ป๊อปอัปย้อนกลับได้เรื่อยๆ จนถึงจุดแรกเริ่ม
-    val undoStack = remember { mutableStateListOf<Pair<Map<Int, Double>, Set<Int>>>() }
     var locked by remember { mutableStateOf(false) }
     LaunchedEffect(drawMode) { if (!drawMode) locked = false }
     var pendingDeleteJunction by remember { mutableStateOf<JunctionPoint?>(null) }
