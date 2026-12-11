@@ -2005,12 +2005,13 @@ private fun HistoryMap(
                         DragState.START -> dragFrom = markerState.position
                         DragState.END -> {
                             val from = dragFrom; dragFrom = null
+                            if (from == null) return@LaunchedEffect // END ตอนสร้างป้ายครั้งแรก ไม่ใช่การลากจริง
                             val proj = camera.projection
-                            val movedFar = if (from != null && proj != null) {
+                            val movedFar = if (proj != null) {
                                 val a = proj.toScreenLocation(from); val b = proj.toScreenLocation(markerState.position)
                                 Math.hypot((a.x - b.x).toDouble(), (a.y - b.y).toDouble()) > 12.0
                             } else true
-                            if (!movedFar && from != null) markerState.position = from
+                            if (!movedFar) markerState.position = from
                             else {
                                 val snapped = nearestChainageMeters(points, markerState.position.latitude, markerState.position.longitude)
                                 undoMove = LabelUndo(marker.routeMeters, labelShifts[marker.routeMeters])
