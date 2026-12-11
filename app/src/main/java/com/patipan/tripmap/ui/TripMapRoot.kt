@@ -1997,8 +1997,10 @@ private fun HistoryMap(
                 val flipped = marker.routeMeters in labelFlips
                 val side = if (flipped) config.direction.opposite() else config.direction
                 val labelText = chainageLabel(marker.displayMeters, side)
-                val markerState = remember(marker.point) { MarkerState(LatLng(marker.point.latitude, marker.point.longitude)) }
-                var dragFrom by remember(marker.point) { mutableStateOf<LatLng?>(null) }
+                // MarkerState ต้องคงเดิมตลอด (คีย์ตามเลขป้าย ไม่ใช่ตำแหน่ง) — ถ้าสร้างใหม่ทุกครั้งที่ย้าย Google Maps จะไม่ส่งการลากครั้งต่อไปมาให้ จึงย้อนได้แค่ครั้งเดียว
+                val markerState = remember(marker.routeMeters) { MarkerState(LatLng(marker.point.latitude, marker.point.longitude)) }
+                LaunchedEffect(marker.point) { markerState.position = LatLng(marker.point.latitude, marker.point.longitude) }
+                var dragFrom by remember(marker.routeMeters) { mutableStateOf<LatLng?>(null) }
                 // แตะค้างแล้วลาก = ย้ายป้ายตามถนน (ดูดเข้าเส้นทางตอนปล่อย) แล้วเด้งป๊อปอัปให้กดกลับที่เดิมได้; แตะ 1 ครั้ง = สลับ LT/RT
                 LaunchedEffect(markerState.dragState) {
                     when (markerState.dragState) {
@@ -2014,6 +2016,8 @@ private fun HistoryMap(
                             if (!movedFar) markerState.position = from
                             else {
                                 val snapped = nearestChainageMeters(points, markerState.position.latitude, markerState.position.longitude)
+                                // ดูดป้ายเข้าเส้นทางทันที (ถ้าตำแหน่งดูดเท่าเดิม marker.point ไม่เปลี่ยน ป้ายจะค้างนอกถนน)
+                                pointAtChainage(points, snapped)?.let { markerState.position = LatLng(it.latitude, it.longitude) }
                                 undoStack.add(labelShifts to labelFlips)
                                 onAdjustLabels(labelShifts + (marker.routeMeters to snapped), labelFlips)
                             }
