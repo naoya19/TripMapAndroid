@@ -932,7 +932,7 @@ private fun ChainageSettingsDialog(initialConfig: StartChainageConfig, initialVo
     var voice by remember { mutableStateOf(initialVoice) }
     val startMeters = smartChainage(startText).coerceAtLeast(0)
     AlertDialog(onDismissRequest = onDismiss, title = { Text("กำหนด Start chainage") }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("เช่น กม.4+000 หรือ กม.12+000", style = MaterialTheme.typography.bodySmall)
             ChainageField(startText, { startText = it }, "กม. เริ่มต้น เช่น 4+000", Modifier.fillMaxWidth())
             Text("เริ่มที่ ${chainageLabel(startMeters)}", fontWeight = FontWeight.SemiBold)
@@ -1199,7 +1199,8 @@ private fun RealtimeMap(
         GoogleMap(
             modifier = Modifier.fillMaxSize(),
             cameraPositionState = camera,
-            properties = MapProperties(isMyLocationEnabled = locationGranted, mapStyleOptions = if (LocalDarkMode.current) com.google.android.gms.maps.model.MapStyleOptions(DARK_MAP_STYLE) else null),
+            properties = MapProperties(isMyLocationEnabled = locationGranted),
+            mapColorScheme = if (LocalDarkMode.current) ComposeMapColorScheme.DARK else ComposeMapColorScheme.LIGHT,
             uiSettings = MapUiSettings(myLocationButtonEnabled = false, zoomControlsEnabled = false, scrollGesturesEnabled = !locked, zoomGesturesEnabled = !locked, rotationGesturesEnabled = !locked, tiltGesturesEnabled = !locked),
             onMapLoaded = { mapLoaded = true },
             onMapClick = { latLng -> if (drawMode) onMapTap(latLng) else follow = false }
@@ -1984,7 +1985,7 @@ private fun HistoryMap(
         GoogleMap(
             Modifier.fillMaxSize(),
             cameraPositionState = camera,
-            properties = MapProperties(mapStyleOptions = if (LocalDarkMode.current) com.google.android.gms.maps.model.MapStyleOptions(DARK_MAP_STYLE) else null),
+            mapColorScheme = if (LocalDarkMode.current) ComposeMapColorScheme.DARK else ComposeMapColorScheme.LIGHT,
             uiSettings = MapUiSettings(scrollGesturesEnabled = !locked, zoomGesturesEnabled = !locked, rotationGesturesEnabled = !locked, tiltGesturesEnabled = !locked),
             onMapLoaded = { mapLoaded = true },
             onMapClick = { latLng -> if (drawMode) onMapTap(latLng) }
