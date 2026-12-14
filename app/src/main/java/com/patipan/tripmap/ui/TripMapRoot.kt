@@ -207,12 +207,7 @@ private fun TripScreen(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                HudChainage(
-                    label = chainageLabel(active.displayMeters(state.chainageMeters), active.direction),
-                    sub = if (layerState.drawMode) "โหมดสำรวจ" else "ระยะสุทธิ",
-                    tracking = state.isTracking,
-                    modifier = Modifier.weight(1f)
-                )
+                Spacer(Modifier.weight(1f))
                 HudIconButton(
                     if (layerState.drawMode) Icons.Default.Edit else Icons.Default.Map,
                     "สลับโหมดวาด/ดู"
@@ -232,6 +227,12 @@ private fun TripScreen(
         }
 
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().onGloballyPositioned { bottomStack = with(density) { it.size.height.toDp() } }) {
+            HudChainage(
+                label = chainageLabel(active.displayMeters(state.chainageMeters), active.direction),
+                sub = if (layerState.drawMode) "โหมดสำรวจ" else "ระยะสุทธิ",
+                tracking = state.isTracking,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+            )
             if (layerState.drawMode) DrawToolBar(
                 branchCount = branchDraft.size,
                 onUndo = { branchDraft = branchDraft.dropLast(1) },
@@ -1108,6 +1109,12 @@ private fun ShareButton(onClick: () -> Unit, icon: ImageVector, label: String, m
 //  แผนที่ (หน้าเดินทาง)
 // ════════════════════════════════════════════════════════════
 
+// เส้นทางกว้างเท่าเลนจริง 3.5 ม. (ขนาดพิกเซลเปลี่ยนตามระดับซูม) เหมือน Google Maps; shortcut: กว้างเลนคงที่, ผูกกับความกว้างถนนจริงถ้าต้องการ
+private fun laneWidthPx(pos: CameraPosition, density: Float): Float {
+    val mPerPx = 156543.03392 * kotlin.math.cos(Math.toRadians(pos.target.latitude)) / Math.pow(2.0, pos.zoom.toDouble()) / density
+    return (3.5 / mPerPx).toFloat().coerceIn(12f, 120f)
+}
+
 @Composable
 private fun RealtimeMap(
     points: List<TrackPoint>,
@@ -1186,7 +1193,7 @@ private fun RealtimeMap(
             onMapClick = { latLng -> if (drawMode) onMapTap(latLng) else follow = false }
         ) {
             if (trailCoordinates.size > 1) {
-                Polyline(points = trailCoordinates, color = if (layerState.showCenterline) Color(0xFF2783DE) else Color(0xFF9AA7B5), width = 12f, zIndex = 10f, geodesic = true)
+                Polyline(points = trailCoordinates, color = if (layerState.showCenterline) Color(0xFF2783DE) else Color(0xFF9AA7B5), width = laneWidthPx(camera.position, LocalDensity.current.density), zIndex = 10f, geodesic = true)
             }
             segmentLines.forEach { (seg, coords) ->
                 Polyline(points = coords, color = aciColor(seg.colorIndex), width = 18f, zIndex = 12f, geodesic = true)
@@ -1972,7 +1979,7 @@ private fun HistoryMap(
             onMapLoaded = { mapLoaded = true },
             onMapClick = { latLng -> if (drawMode) onMapTap(latLng) }
         ) {
-            if (coordinates.size > 1) Polyline(points = coordinates, color = Color(0xFF9AA7B5), width = 11f, zIndex = 10f)
+            if (coordinates.size > 1) Polyline(points = coordinates, color = Color(0xFF9AA7B5), width = laneWidthPx(camera.position, LocalDensity.current.density), zIndex = 10f)
             segmentLines.forEach { (seg, coords) ->
                 Polyline(points = coords, color = aciColor(seg.colorIndex), width = 17f, zIndex = 12f)
                 if (drawMode) {
