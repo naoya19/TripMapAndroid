@@ -969,14 +969,14 @@ private fun MapsKeyField() {
     if (!editing) {
         // ซ่อนคีย์ไว้ ป้องกันแก้โดยไม่ตั้งใจ — แสดงแค่ 4 ตัวท้ายของคีย์ที่บันทึกล่าสุด
         OutlinedTextField(
-            if (saved.isBlank()) "ใช้คีย์ที่ฝังมากับแอป" else "AIza••••••••" + saved.takeLast(4), {}, Modifier.fillMaxWidth(),
+            if (saved.isBlank()) "ใช้คีย์ที่ฝังมากับแอป" else "••••••••" + saved.takeLast(4), {}, Modifier.fillMaxWidth(),
             label = { Text("Google Maps API Key") }, readOnly = true, singleLine = true
         )
         OutlinedButton({ key = ""; editing = true }, Modifier.fillMaxWidth()) { Text("เปลี่ยนคีย์แผนที่") }
     } else {
         OutlinedTextField(
             key, { key = it.trim().take(60) }, Modifier.fillMaxWidth(),
-            label = { Text("คีย์ใหม่ (ขึ้นต้น AIza…)") },
+            label = { Text("คีย์ใหม่") },
             supportingText = { Text("กดบันทึกคีย์ แล้วปิดแอปเปิดใหม่") },
             singleLine = true
         )
@@ -984,7 +984,7 @@ private fun MapsKeyField() {
             OutlinedButton({ editing = false }, Modifier.weight(1f)) { Text("ยกเลิก") }
             OutlinedButton({
                 if (!com.patipan.tripmap.MapsKey.looksValid(key)) {
-                    Toast.makeText(context, "รูปแบบคีย์ไม่ถูกต้อง (ต้องขึ้นต้น AIza ยาว 39 ตัว)", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, "รูปแบบคีย์ไม่ถูกต้อง (สั้นเกินไปหรือมีช่องว่าง/อักขระแปลก)", Toast.LENGTH_LONG).show()
                 } else {
                     com.patipan.tripmap.MapsKey.save(context, key)
                     saved = com.patipan.tripmap.MapsKey.get(context); editing = false

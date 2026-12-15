@@ -15,7 +15,8 @@ object MapsKey {
     fun get(context: Context): String =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("key", "").orEmpty()
 
-    fun looksValid(key: String) = Regex("AIza[0-9A-Za-z_-]{35}").matches(key.trim())
+    // รับทุกรูปแบบ (AIza…, AQ.… ฯลฯ) — แค่กันช่องว่าง/คีย์สั้นผิดปกติ; Google ตรวจจริงตอนโหลดแผนที่
+    fun looksValid(key: String) = Regex("[0-9A-Za-z._-]{20,}").matches(key.trim())
 
     fun save(context: Context, key: String) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("key", key.trim()).apply()
