@@ -2022,30 +2022,25 @@ private fun HistoryMap(
                 // MarkerState ต้องคงเดิมตลอด (คีย์ตามเลขป้าย ไม่ใช่ตำแหน่ง) — ถ้าสร้างใหม่ทุกครั้งที่ย้าย Google Maps จะไม่ส่งการลากครั้งต่อไปมาให้ จึงย้อนได้แค่ครั้งเดียว
                 val markerState = remember(marker.routeMeters) { MarkerState(LatLng(marker.point.latitude, marker.point.longitude)) }
                 LaunchedEffect(marker.point) { markerState.position = LatLng(marker.point.latitude, marker.point.longitude) }
-                var dragFrom by remember(marker.routeMeters) { mutableStateOf<LatLng?>(null) }
+                // settled = ตำแหน่งที่ป้ายนิ่งอยู่จริง; ตัดสินจากตำแหน่งตอนปล่อยเทียบ settled ไม่พึ่งเหตุการณ์ START (ถ้าพลาด ป้ายจะขยับโดยไม่มีจุดย้อนกลับ)
+                var settled by remember(marker.routeMeters) { mutableStateOf(markerState.position) }
+                LaunchedEffect(marker.point) { settled = LatLng(marker.point.latitude, marker.point.longitude); markerState.position = settled }
                 // แตะค้างแล้วลาก = ย้ายป้ายตามถนน (ดูดเข้าเส้นทางตอนปล่อย) แล้วเด้งป๊อปอัปให้กดกลับที่เดิมได้; แตะ 1 ครั้ง = สลับ LT/RT
-                LaunchedEffect(markerState.dragState) {
-                    when (markerState.dragState) {
-                        DragState.START -> dragFrom = markerState.position
-                        DragState.END -> {
-                            val from = dragFrom; dragFrom = null
-                            if (from == null) return@LaunchedEffect // END ตอนสร้างป้ายครั้งแรก ไม่ใช่การลากจริง
-                            val proj = camera.projection
-                            val movedFar = if (proj != null) {
-                                val a = proj.toScreenLocation(from); val b = proj.toScreenLocation(markerState.position)
-                                Math.hypot((a.x - b.x).toDouble(), (a.y - b.y).toDouble()) > 12.0
-                            } else true
-                            if (!movedFar) markerState.position = from
-                            else {
-                                val snapped = nearestChainageMeters(points, markerState.position.latitude, markerState.position.longitude)
-                                // ดูดป้ายเข้าเส้นทางทันที (ถ้าตำแหน่งดูดเท่าเดิม marker.point ไม่เปลี่ยน ป้ายจะค้างนอกถนน)
-                                pointAtChainage(points, snapped)?.let { markerState.position = LatLng(it.latitude, it.longitude) }
-                                undoStack.add(labelShifts to labelFlips)
-                                onAdjustLabels(labelShifts + (marker.routeMeters to snapped), labelFlips)
-                            }
-                        }
-                        else -> {}
-                    }
+                LaunchedEffect(markerState.dragState, markerState.position) {
+                    if (markerState.dragState != DragState.END) return@LaunchedEffect
+                    val pos = markerState.position
+                    if (pos == settled) return@LaunchedEffect
+                    val proj = camera.projection
+                    val movedFar = if (proj != null) {
+                        val p1 = proj.toScreenLocation(settled); val p2 = proj.toScreenLocation(pos)
+                        Math.hypot((p1.x - p2.x).toDouble(), (p1.y - p2.y).toDouble()) > 12.0
+                    } else true
+                    if (!movedFar) { markerState.position = settled; return@LaunchedEffect }
+                    val snapped = nearestChainageMeters(points, pos.latitude, pos.longitude)
+                    // ดูดป้ายเข้าเส้นทางทันที (ถ้าตำแหน่งดูดเท่าเดิม marker.point ไม่เปลี่ยน ป้ายจะค้างนอกถนน)
+                    pointAtChainage(points, snapped)?.let { settled = LatLng(it.latitude, it.longitude); markerState.position = settled }
+                    undoStack.add(labelShifts to labelFlips)
+                    onAdjustLabels(labelShifts + (marker.routeMeters to snapped), labelFlips)
                 }
                 Marker(
                     state = markerState,
